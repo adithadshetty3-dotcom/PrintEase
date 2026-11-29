@@ -589,7 +589,7 @@ function askPaymentResult() {
 
 function paymentSuccess() {
   // temporary token made in the browser; later the backend must generate it
-  const token = 'KS-' + Math.floor(1000 + Math.random() * 9000);
+  const token = 'PE-' + Math.floor(1000 + Math.random() * 9000);
   orderPaid = true;
   successOpen = true;
   remember('printeaseToken', token);

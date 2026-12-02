@@ -1,0 +1,391 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>PrintEase | New Print Request</title>
+  <link rel="stylesheet" href="request.css">
+</head>
+
+<body>
+
+  <div class="request-app">
+
+    <!-- HEADER -->
+    <header class="topbar">
+
+      <a href="index.html" class="brand">
+        <span class="brand-icon">✦</span>
+        <span>PrintEase</span>
+      </a>
+
+      <div class="top-right">
+
+        <button class="nav-arrow" id="backBtn" aria-label="Go back">
+          &#8592;
+        </button>
+
+        <button class="nav-arrow" id="forwardBtn" aria-label="Go forward">
+          &#8594;
+        </button>
+
+        <span class="terminal-label">
+          <span class="online-dot"></span>
+          Shopkeeper Terminal
+        </span>
+
+        <span class="avatar">SK</span>
+
+      </div>
+    </header>
+
+
+    <!-- MAIN CONTENT -->
+    <main class="page-content">
+
+      <div class="page-heading">
+
+        <div>
+          <h1>New Print Request</h1>
+          <p>Review the student's submitted printing requirements</p>
+        </div>
+
+        <span class="request-status">Submitted by Student</span>
+
+      </div>
+
+
+      <div class="request-grid">
+
+        <!-- LEFT COLUMN -->
+        <section class="left-column">
+
+
+          <!-- FILES SECTION -->
+          <div class="panel">
+
+            <div class="panel-heading">
+
+              <div class="heading-left">
+                <span class="section-number">01</span>
+                <h2>Submitted Files</h2>
+              </div>
+
+              <span class="tag green-tag">Verified</span>
+
+            </div>
+
+            <p class="panel-description">
+              Documents and images uploaded by the student.
+            </p>
+
+
+            <div class="file-item">
+
+              <div class="file-icon pdf">PDF</div>
+
+              <div class="file-info">
+                <h3>DSP_unit3_notes.pdf</h3>
+                <p>Document · 14 pages · A4 format</p>
+              </div>
+
+              <span class="verified">Verified ✓</span>
+
+            </div>
+
+
+            <div class="file-item">
+
+              <div class="file-icon image">IMG</div>
+
+              <div class="file-info">
+                <h3>3 Photos</h3>
+                <p>circuit_1.jpg, circuit_2.jpg, lab.png</p>
+              </div>
+
+              <span class="verified">Verified ✓</span>
+
+            </div>
+
+          </div>
+
+
+
+          <!-- PHOTO LAYOUT -->
+          <div class="panel">
+
+            <div class="panel-heading">
+
+              <div class="heading-left">
+                <span class="section-number">02</span>
+                <h2>Photo Layout</h2>
+              </div>
+
+              <span class="tag purple-tag">Student Selection</span>
+
+            </div>
+
+            <p class="panel-description">
+              Number of photos selected for each A4 sheet.
+            </p>
+
+
+            <div class="layout-options">
+
+              <div class="layout-option">
+
+                <span class="layout-icon one">
+                  <i></i>
+                </span>
+
+                <span>1 photo</span>
+
+              </div>
+
+
+              <div class="layout-option selected">
+
+                <span class="selected-label">SELECTED</span>
+
+                <span class="layout-icon two">
+                  <i></i>
+                  <i></i>
+                </span>
+
+                <span>2 photos</span>
+
+              </div>
+
+
+              <div class="layout-option">
+
+                <span class="layout-icon four">
+                  <i></i>
+                  <i></i>
+                  <i></i>
+                  <i></i>
+                </span>
+
+                <span>4 photos</span>
+
+              </div>
+
+
+              <div class="layout-option">
+
+                <span class="layout-icon nine">
+                  <i></i><i></i><i></i>
+                  <i></i><i></i><i></i>
+                  <i></i><i></i><i></i>
+                </span>
+
+                <span>9 photos</span>
+
+              </div>
+
+            </div>
+
+
+            <div class="selection-note">
+              <span class="check-icon">✓</span>
+              Student selected 2 photos per A4 sheet.
+            </div>
+
+          </div>
+
+        </section>
+
+
+
+        <!-- RIGHT COLUMN -->
+        <section class="right-column">
+
+          <div class="panel settings-panel">
+
+
+            <!-- COLOUR PER SHEET -->
+            <div class="panel-heading">
+
+              <div class="heading-left">
+                <span class="section-number">03</span>
+                <h2>Colour Per Sheet</h2>
+              </div>
+
+              <span class="tag purple-tag">16 sheets</span>
+
+            </div>
+
+            <p class="panel-description">
+              Colour preferences submitted by the student.
+            </p>
+
+
+
+            <!-- PRINTING SIDES -->
+            <div class="printing-sides">
+
+              <div>
+                <h3>PRINTING SIDES</h3>
+                <p>Student's selected paper-side preference</p>
+              </div>
+
+              <span class="selected-setting">Single-sided</span>
+
+            </div>
+
+
+
+            <!-- SHEET DETAILS -->
+            <div class="sheet-list">
+
+
+              <div class="sheet-row">
+
+                <span class="sheet-number">1</span>
+
+                <div class="sheet-info">
+                  <h3>Sheet 1</h3>
+                  <p>DSP_unit3_notes.pdf · Page 1</p>
+                </div>
+
+                <span class="sheet-type bw-type">B&W</span>
+
+              </div>
+
+
+
+              <div class="sheet-row">
+
+                <span class="sheet-number">2</span>
+
+                <div class="sheet-info">
+                  <h3>Sheet 2</h3>
+                  <p>DSP_unit3_notes.pdf · Page 2</p>
+                </div>
+
+                <span class="sheet-type colour-type">Colour</span>
+
+              </div>
+
+
+
+              <div class="sheet-row">
+
+                <span class="sheet-number">3–14</span>
+
+                <div class="sheet-info">
+                  <h3>Sheets 3–14 (12 sheets)</h3>
+                  <p>DSP_unit3_notes.pdf · Pages 3–14</p>
+                </div>
+
+                <span class="sheet-type bw-type">All B&W</span>
+
+              </div>
+
+
+
+              <div class="sheet-row">
+
+                <span class="sheet-number">15</span>
+
+                <div class="sheet-info">
+                  <h3>Sheet 15 · Photos</h3>
+                  <p>circuit_1.jpg, circuit_2.jpg</p>
+                </div>
+
+                <span class="sheet-type bw-type">B&W</span>
+
+              </div>
+
+
+
+              <div class="sheet-row">
+
+                <span class="sheet-number">16</span>
+
+                <div class="sheet-info">
+                  <h3>Sheet 16 · Photos</h3>
+                  <p>lab.png · Photo 3</p>
+                </div>
+
+                <span class="sheet-type colour-type">Colour</span>
+
+              </div>
+
+            </div>
+
+
+
+            <!-- PAYMENT DETAILS -->
+            <div class="price-panel">
+
+              <div class="price-breakdown">
+
+                <span>Price breakdown</span>
+
+                <strong>
+                  14 B&W × ₹1 + 2 Colour × ₹5
+                </strong>
+
+              </div>
+
+
+              <div class="total-row">
+
+                <span>Amount Paid</span>
+
+                <strong>₹24.00</strong>
+
+              </div>
+
+
+              <div class="payment-status">
+
+                <span class="payment-dot"></span>
+
+                Payment completed by student
+
+              </div>
+
+            </div>
+
+
+
+            <!-- CONTINUE TO PRINT -->
+            <button
+              type="button"
+              class="continue-btn"
+              id="continuePrintBtn">
+
+              Continue to Print
+
+              <span>›</span>
+
+            </button>
+
+
+
+            <div class="request-footer">
+
+              <span>Student's submitted requirements</span>
+
+              <span class="read-only-label">READ ONLY</span>
+
+            </div>
+
+          </div>
+
+        </section>
+
+      </div>
+
+    </main>
+
+  </div>
+
+
+  <script src="request.js"></script>
+
+</body>
+</html>

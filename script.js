@@ -1,24 +1,38 @@
 /* ---------- view router (keeps all state in memory, no page reloads) ---------- */
+
 const views = ['welcome', 'upload', 'config', 'pay'];
+
 function showView(name) {
   if (!views.includes(name)) name = 'welcome';
-  views.forEach(v => { document.getElementById('view-' + v).hidden = (v !== name); });
+
+  views.forEach(v => {
+    document.getElementById('view-' + v).hidden = (v !== name);
+  });
+
   history.replaceState(null, '', '#' + name);
   window.scrollTo(0, 0);
 }
+
 document.addEventListener('click', e => {
   const link = e.target.closest('.nav-link');
+
   if (!link) return;
+
   e.preventDefault();
   showView(link.dataset.target);
 });
+
+// SHOPKEEPER LOGIN - OPEN SHOPKEEPER DASHBOARD
 document.getElementById('shopkeeperLink').addEventListener('click', e => {
   e.preventDefault();
-  alert('Shopkeeper Terminal — coming soon.');
+  window.location.href = 'shop.html';
 });
-// after a refresh the files are gone, so the pay screen cannot be restored
+
+// After a refresh the files are gone, so the pay screen cannot be restored
 const firstView = (location.hash || '#welcome').slice(1);
+
 showView(firstView === 'pay' ? 'upload' : firstView);
+
 
 /* ---------- UPLOAD VIEW LOGIC ---------- */
 const dropzone = document.getElementById('dropzone');

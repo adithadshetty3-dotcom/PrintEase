@@ -1,7 +1,6 @@
 
 (function () {
-  const ORDERS_KEY = 'printeaseOrders';
-  const OPEN_KEY = 'printeaseShopOpen';
+  const PIN_KEY = 'printeasePin';
 
   const queueBody = document.getElementById('queueBody');
   const filesModal = document.getElementById('filesModal');
@@ -27,69 +26,53 @@
     });
   }
 
-  function todayAt(hour, minute) {
-    const d = new Date();
-    d.setHours(hour, minute, 0, 0);
-    return d.getTime();
+  let orders = [];
+  let shopOpen = true;
+
+  // ---- talking to the server (the shopkeeper PIN is asked once per browser tab)
+  function askPin(message) {
+    const pin = prompt(message || 'Enter the shop PIN');
+    if (pin) sessionStorage.setItem(PIN_KEY, pin.trim());
+    return pin;
   }
 
-  function demoOrders() {
-    return [
-      {
-        token: 'PE-2416', student: 'sneha.k@gmail.com',
-        bw: 4, colour: 2, amount: 14,
-        paidAt: todayAt(13, 0), status: 'printing', files: ['notes.pdf']
-      },
-      {
-        token: 'PE-2417', student: 'arjun.p@gmail.com',
-        bw: 22, colour: 0, amount: 22,
-        paidAt: todayAt(13, 1), status: 'waiting', files: ['assignment.pdf']
-      },
-      {
-        token: 'PE-2418', student: 'aditha@gmail.com',
-        bw: 14, colour: 2, amount: 24,
-        paidAt: todayAt(13, 2), status: 'waiting', files: ['project.pdf']
-      },
-      {
-        token: 'PE-2419', student: 'fatima.s@gmail.com',
-        bw: 0, colour: 4, amount: 20,
-        paidAt: todayAt(13, 4), status: 'waiting', files: ['document.pdf']
+  async function api(path, options = {}) {
+    const pin = sessionStorage.getItem(PIN_KEY) || askPin();
+    if (!pin) throw new Error('NOPIN');
+    const res = await fetch(path, {
+      ...options,
+      headers: { 'Content-Type': 'application/json', 'X-Shop-Pin': pin, ...(options.headers || {}) }
+    });
+    if (res.status === 401) { sessionStorage.removeItem(PIN_KEY); throw new Error('BADPIN'); }
+    if (!res.ok) throw new Error('Server error ' + res.status);
+    return res.json();
+  }
+
+  function showMessage(text) {
+    queueBody.innerHTML = `<tr><td class="queue-empty" colspan="10">${esc(text)}</td></tr>`;
+  }
+
+  async function refresh() {
+    try {
+      const data = await api('/api/orders');
+      orders = data.orders;
+      shopOpen = data.open;
+      renderShop();
+    } catch (err) {
+      if (err.message === 'BADPIN') {
+        if (askPin('Wrong PIN. Please try again.')) return refresh();
+        showMessage('A PIN is needed to open the terminal. Reload the page to try again.');
+      } else if (err.message === 'NOPIN') {
+        showMessage('A PIN is needed to open the terminal. Reload the page to try again.');
+      } else {
+        showMessage('Cannot reach the server. Retrying…');
       }
-    ];
-  }
-
-  function loadOrders() {
-    try {
-      const saved = localStorage.getItem(ORDERS_KEY);
-      if (saved === null) return demoOrders();
-
-      const parsed = JSON.parse(saved);
-      return Array.isArray(parsed) ? parsed : demoOrders();
-    } catch {
-      return demoOrders();
     }
-  }
-
-  let orders = demoOrders();
-   saveOrders();
-  let shopOpen = localStorage.getItem(OPEN_KEY) !== '0';
-
-  function saveOrders() {
-    try {
-      localStorage.setItem(ORDERS_KEY, JSON.stringify(orders));
-    } catch {}
   }
 
   // Show all orders except those already picked up.
   function activeOrders() {
     return orders.filter(order => order.status !== 'picked_up');
-  }
-
-  function ensurePrinting() {
-    if (orders.some(order => order.status === 'printing')) return;
-
-    const next = orders.find(order => order.status === 'waiting');
-    if (next) next.status = 'printing';
   }
 
   // Create only the backward arrow.
@@ -249,6 +232,7 @@
     data-act="files" data-token="${esc(order.token)}">
     Open File
   </button>
+  <button class="act-btn" type="button" data-act="remove" data-token="${esc(order.token)}">Remove</button>
 ${
   ready
     ? `<button class="act-btn ready" data-act="picked-up"
@@ -299,30 +283,30 @@ ${
     const order = orders.find(item => item.token === token);
     if (!order) return;
 
-    // Mark order as ready.
-    if (button.dataset.act === 'ready') {
-      order.status = 'ready';
-
-      ensurePrinting();
-      saveOrders();
-      renderShop();
+    if (button.dataset.act === 'ready' || button.dataset.act === 'picked-up') {
+      const status = button.dataset.act === 'ready' ? 'ready' : 'picked_up';
+      button.disabled = true;
+      api('/api/orders/' + encodeURIComponent(token) + '/status', {
+        method: 'PATCH', body: JSON.stringify({ status })
+      }).then(() => {
+        openTokens.delete(token);
+        return refresh();
+      }).catch(() => { button.disabled = false; alert('Could not update the order. Please try again.'); });
       return;
     }
 
-    // Remove order after it has been picked up.
-    if (button.dataset.act === 'picked-up') {
-      order.status = 'picked_up';
-      openTokens.delete(token);
-
-      ensurePrinting();
-      saveOrders();
-      renderShop();
+    if (button.dataset.act === 'remove') {
+      if (!confirm('Remove order ' + token + ' and delete its files? This cannot be undone.')) return;
+      button.disabled = true;
+      api('/api/orders/' + encodeURIComponent(token), { method: 'DELETE' })
+        .then(() => { openTokens.delete(token); return refresh(); })
+        .catch(() => { button.disabled = false; alert('Could not remove the order. Please try again.'); });
       return;
     }
 
     // Open the print request details page.
     if (button.dataset.act === 'files') {
-      window.location.href = 'request.html';
+      window.location.href = 'request.html?token=' + encodeURIComponent(token);
     }
   });
 
@@ -353,51 +337,26 @@ ${
     'click', () => filesModal.close()
   );
 
-  document.getElementById('pauseBtn').addEventListener('click', () => {
-    shopOpen = !shopOpen;
-
+  document.getElementById('pauseBtn').addEventListener('click', async () => {
     try {
-      localStorage.setItem(OPEN_KEY, shopOpen ? '1' : '0');
-    } catch {}
-
-    renderShopState();
+      const result = await api('/api/shop-status', { method: 'PUT', body: JSON.stringify({ open: !shopOpen }) });
+      shopOpen = result.open;
+      renderShopState();
+    } catch (err) {
+      alert('Could not change the shop status. Please try again.');
+    }
   });
 
   document.getElementById('analyticsBtn').addEventListener('click', () => {
     alert('Analytics — coming soon.');
   });
 
-  window.addEventListener('storage', event => {
-    if (event.key !== ORDERS_KEY) return;
-
-    orders = loadOrders();
-    ensurePrinting();
-    renderShop();
-  });
-
-  window.addShopOrder = function (newOrder) {
-    orders.push({
-      token: 'PE-' + (2420 + orders.length),
-      student: 'test.student@gmail.com',
-      bw: 8,
-      colour: 1,
-      amount: 13,
-      paidAt: Date.now(),
-      status: 'waiting',
-      files: ['test.pdf'],
-      ...newOrder
-    });
-
-    ensurePrinting();
-    saveOrders();
-    renderShop();
-  };
-
   createNavigation();
-  ensurePrinting();
-  saveOrders();
   renderShop();
+  refresh();
 
+  // check the server for new orders every few seconds
+  setInterval(() => { if (!document.hidden) refresh(); }, 4000);
   setInterval(renderDate, 30000);
 })();
 

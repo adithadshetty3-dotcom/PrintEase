@@ -346,3 +346,6 @@ p.page-sub { color: var(--text-faint); font-size: 0.85rem; margin: 0 0 24px; max
 .photo-opt { font-family: inherit; }
 .mini-sheet { display: grid; grid-template-columns: repeat(var(--cols), 1fr); grid-auto-rows: 1fr; gap: 2px; width: 32px; height: 36px; margin: 0 auto 8px; padding: 2px; border-radius: 4px; background: rgba(255,255,255,0.14); }
 .mini-sheet i { display: flex; align-items: center; justify-content: center; border-radius: 2px; background: rgba(0,0,0,0.4); color: #fff; font-style: normal; font-weight: 700; font-size: 0.55rem; line-height: 1; }
+
+.upload-error, .field-error { color: #ffb4b4; background: rgba(220,60,60,0.12); border: 1px solid rgba(220,60,60,0.45); border-radius: 8px; padding: 9px 12px; font-size: 0.85rem; margin: 10px 0; }
+.upload-error[hidden], .field-error[hidden] { display: none; }

@@ -43,9 +43,7 @@
             <div class="card-icon blue" aria-hidden="true">🏬</div>
             <div class="card-title-row"><h3>Shopkeeper Login</h3><span class="badge">STATION</span></div>
             <p>Station terminal operator access, active print job dispatcher, real-time paper trays, and queue management console.</p>
-            <a class="cta blue-cta" href="shop.html" id="shopkeeperLink">
-            Access Merchant Terminal →
-          </a>
+            <a class="cta blue-cta" href="#" id="shopkeeperLink">Access Merchant Terminal →</a>
           </div>
         </div>
         </div>
@@ -62,6 +60,7 @@
         <a class="back-link nav-link" href="#welcome" data-target="welcome">← Back to Welcome</a>
       </header>
 
+      <div class="upload-error" id="uploadError" role="alert" hidden></div>
       <div class="dropzone" id="dropzone">
         <div class="cloud-icon" aria-hidden="true">⬆️</div>
         <h2>Drop document files &amp; photo assets here</h2>
@@ -252,6 +251,7 @@
         <div class="pay-label">YOUR DETAILS</div>
         <label class="field-label" for="customerName">Your name *</label>
         <input class="name-input" id="customerName" type="text" maxlength="40" autocomplete="name" placeholder="Enter your name" required />
+        <div class="field-error" id="nameError" role="alert" hidden>Use only letters, numbers, spaces and . ' - _ (up to 40 characters).</div>
         <div class="field-help">The shop uses this to identify your order.</div>
 
         <div class="pay-label">PAYMENT (DEMO MODE)</div>

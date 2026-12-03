@@ -943,3 +943,6 @@ button {
   }
 
 }
+
+.open-file { border: none; cursor: pointer; font-family: inherit; }
+.open-file:hover { filter: brightness(1.2); }

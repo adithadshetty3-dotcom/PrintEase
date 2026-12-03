@@ -1,0 +1,473 @@
+"""PrintEase backend: orders, files and shop status, stored in Postgres (Supabase).
+
+Environment variables (Vercel -> Settings -> Environment Variables, or the local .env file):
+  DATABASE_URL    Postgres connection string (the Supabase integration may call it POSTGRES_URL)
+  SHOP_PIN        secret PIN the shopkeeper types to open the terminal
+  ENCRYPTION_KEY  long random secret (16+ characters). Names, file names and file contents are
+                  encrypted with it (AES-256-GCM) before they are stored. If it is lost,
+                  the stored data can no longer be read.
+"""
+import base64
+import hashlib
+import hmac
+import json
+import os
+import time
+import unicodedata
+from typing import Optional
+from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
+
+import psycopg
+from cryptography.exceptions import InvalidTag
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+from fastapi import FastAPI, Header, HTTPException, Query, Request
+from fastapi.responses import Response
+from psycopg.rows import dict_row
+from pydantic import BaseModel, Field, field_validator
+
+app = FastAPI()
+
+BW_PRICE, COLOUR_PRICE, A3_EXTRA = 1, 5, 2
+MAX_FILE_BYTES = 100 * 1024 * 1024
+CHUNK = 3 * 1024 * 1024          # the browser sends files in pieces of exactly this size
+CHUNK_LIMIT = 4 * 1024 * 1024    # Vercel rejects request bodies over 4.5 MB
+STATUSES = {"waiting", "printing", "ready", "picked_up"}
+
+# allowed file types: extension -> (kind, mime type, accepted first bytes)
+FILE_TYPES = {
+    "pdf": ("pdf", "application/pdf", (b"%PDF",)),
+    "docx": ("pdf", "application/vnd.openxmlformats-officedocument.wordprocessingml.document", (b"PK\x03\x04",)),
+    "doc": ("pdf", "application/msword", (b"\xd0\xcf\x11\xe0",)),
+    "png": ("photo", "image/png", (b"\x89PNG",)),
+    "jpg": ("photo", "image/jpeg", (b"\xff\xd8\xff",)),
+    "jpeg": ("photo", "image/jpeg", (b"\xff\xd8\xff",)),
+    "webp": ("photo", "image/webp", (b"RIFF",)),
+}
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS pe_orders (
+    id         SERIAL PRIMARY KEY,
+    request_id TEXT UNIQUE NOT NULL,
+    token      TEXT UNIQUE,
+    name       TEXT NOT NULL,          -- encrypted
+    bw         INTEGER NOT NULL,
+    colour     INTEGER NOT NULL,
+    a3         INTEGER NOT NULL,
+    amount     INTEGER NOT NULL,
+    status     TEXT NOT NULL DEFAULT 'uploading',
+    details    TEXT NOT NULL,          -- encrypted JSON
+    paid_at    TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS pe_order_files (
+    id       SERIAL PRIMARY KEY,
+    order_id INTEGER NOT NULL REFERENCES pe_orders(id) ON DELETE CASCADE,
+    idx      INTEGER NOT NULL,
+    name     TEXT NOT NULL,            -- encrypted
+    ext      TEXT NOT NULL,
+    size     BIGINT NOT NULL,
+    chunks   INTEGER NOT NULL,
+    UNIQUE (order_id, idx)
+);
+CREATE TABLE IF NOT EXISTS pe_file_chunks (
+    file_id INTEGER NOT NULL REFERENCES pe_order_files(id) ON DELETE CASCADE,
+    n       INTEGER NOT NULL,
+    data    BYTEA NOT NULL,            -- encrypted
+    PRIMARY KEY (file_id, n)
+);
+CREATE TABLE IF NOT EXISTS pe_settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+-- Supabase exposes public tables through its API; with security on and no policies,
+-- only this backend (which connects directly) can read them.
+ALTER TABLE pe_orders ENABLE ROW LEVEL SECURITY;
+ALTER TABLE pe_order_files ENABLE ROW LEVEL SECURITY;
+ALTER TABLE pe_file_chunks ENABLE ROW LEVEL SECURITY;
+ALTER TABLE pe_settings ENABLE ROW LEVEL SECURITY;
+"""
+_ready = False
+
+
+# ------------------------------------------------------------------ database
+def database_url():
+    url = (os.environ.get("DATABASE_URL") or os.environ.get("POSTGRES_URL")
+           or os.environ.get("POSTGRES_URL_NON_POOLING"))
+    if not url:
+        raise HTTPException(503, "DATABASE_URL (or POSTGRES_URL) is not set")
+    # the Supabase integration adds a "supa=" option that the Postgres driver does not accept
+    parts = urlsplit(url)
+    query = [(k, v) for k, v in parse_qsl(parts.query) if k != "supa"]
+    return urlunsplit(parts._replace(query=urlencode(query)))
+
+
+def db():
+    global _ready
+    # prepare_threshold=None: poolers in "transaction" mode cannot keep prepared statements
+    conn = psycopg.connect(database_url(), row_factory=dict_row, prepare_threshold=None)
+    if not _ready:
+        conn.execute(SCHEMA)
+        conn.commit()
+        _ready = True
+    return conn
+
+
+# ---------------------------------------------------------------- encryption
+def _aes():
+    secret = os.environ.get("ENCRYPTION_KEY", "")
+    if len(secret) < 16:
+        raise HTTPException(503, "ENCRYPTION_KEY is not set (use at least 16 random characters)")
+    return AESGCM(hashlib.sha256(secret.encode()).digest())
+
+
+def encrypt(data: bytes, aad: bytes = b"") -> bytes:
+    nonce = os.urandom(12)
+    return nonce + _aes().encrypt(nonce, data, aad)
+
+
+def decrypt(blob: bytes, aad: bytes = b"") -> bytes:
+    blob = bytes(blob)
+    return _aes().decrypt(blob[:12], blob[12:], aad)
+
+
+def encrypt_text(text: str) -> str:
+    return base64.b64encode(encrypt(text.encode())).decode()
+
+
+def decrypt_text(text: str) -> str:
+    return decrypt(base64.b64decode(text)).decode()
+
+
+# ---------------------------------------------------------------- validation
+def valid_name(name: str) -> bool:
+    """Letters (any language), marks, digits, spaces and . ' - _ only; 1 to 40 characters."""
+    if not 1 <= len(name) <= 40:
+        return False
+    return all(c.isalnum() or c in " _.'-" or unicodedata.category(c).startswith("M") for c in name)
+
+
+def file_ext(name: str) -> str:
+    return name.rsplit(".", 1)[-1].lower() if "." in name else ""
+
+
+def require_pin(pin):
+    expected = os.environ.get("SHOP_PIN")
+    if not expected:
+        raise HTTPException(503, "SHOP_PIN is not set on the server")
+    if not pin or not hmac.compare_digest(pin.encode(), expected.encode()):
+        time.sleep(1)  # slows down PIN guessing
+        raise HTTPException(401, "Wrong PIN")
+
+
+class Sheet(BaseModel):
+    name: str = Field(max_length=60)
+    pages: str = Field(max_length=80)
+    mode: str
+
+    @field_validator("mode")
+    @classmethod
+    def mode_ok(cls, v):
+        if v not in ("bw", "colour"):
+            raise ValueError("mode must be bw or colour")
+        return v
+
+
+class Doc(BaseModel):
+    name: str = Field(min_length=1, max_length=200)
+    type: str
+    pages: int = Field(ge=1, le=5000)
+    paper: str
+    sides: str
+    layout: int
+    copies: int = Field(ge=1, le=100)
+    size: int = Field(ge=1, le=MAX_FILE_BYTES)
+    chunks: int = Field(ge=1, le=40)
+    sheets: list[Sheet] = Field(min_length=1, max_length=5000)
+
+    @field_validator("name")
+    @classmethod
+    def name_ok(cls, v):
+        if "/" in v or "\\" in v or any(ord(c) < 32 for c in v):
+            raise ValueError("bad file name")
+        if file_ext(v) not in FILE_TYPES:
+            raise ValueError("unsupported file type (use PDF, DOCX, PNG, JPG or WebP)")
+        return v
+
+    @field_validator("paper")
+    @classmethod
+    def paper_ok(cls, v):
+        if v not in ("a4", "a3"):
+            raise ValueError("paper must be a4 or a3")
+        return v
+
+    @field_validator("sides")
+    @classmethod
+    def sides_ok(cls, v):
+        if v not in ("single", "double"):
+            raise ValueError("sides must be single or double")
+        return v
+
+    @field_validator("layout")
+    @classmethod
+    def layout_ok(cls, v):
+        if v not in (1, 2, 4, 9):
+            raise ValueError("layout must be 1, 2, 4 or 9")
+        return v
+
+    def check(self):
+        kind = FILE_TYPES[file_ext(self.name)][0]
+        if self.type != kind:
+            raise HTTPException(422, f"{self.name}: file type does not match")
+        if self.chunks != max(1, -(-self.size // CHUNK)):
+            raise HTTPException(422, f"{self.name}: wrong number of pieces")
+        if kind == "photo" and len(self.sheets) != 1:
+            raise HTTPException(422, f"{self.name}: an image is printed on one sheet")
+
+
+class NewOrder(BaseModel):
+    request_id: str = Field(min_length=8, max_length=80, pattern=r"^[A-Za-z0-9_.-]+$")
+    name: str = Field(min_length=1, max_length=40)
+    details: list[Doc] = Field(min_length=1, max_length=30)
+
+    @field_validator("name")
+    @classmethod
+    def name_ok(cls, v):
+        v = v.strip()
+        if not valid_name(v):
+            raise ValueError("name may only have letters, numbers, spaces and . ' - _")
+        return v
+
+
+def price(details):
+    """The server calculates the price itself; the browser's number is never trusted."""
+    bw = colour = a3 = 0
+    for d in details:
+        for s in d.sheets:
+            if s.mode == "bw":
+                bw += d.copies
+            else:
+                colour += d.copies
+            if d.paper == "a3":
+                a3 += d.copies
+    return bw, colour, a3, bw * BW_PRICE + colour * COLOUR_PRICE + a3 * A3_EXTRA
+
+
+def order_json(o):
+    try:
+        name = decrypt_text(o["name"])
+        details = json.loads(decrypt_text(o["details"]))
+    except (InvalidTag, ValueError):
+        name, details = "(unreadable: encryption key changed)", []
+    return {
+        "token": o["token"],
+        "student": name,
+        "bw": o["bw"],
+        "colour": o["colour"],
+        "a3": o["a3"],
+        "amount": o["amount"],
+        "status": o["status"],
+        "paidAt": int(o["paid_at"].timestamp() * 1000),
+        "files": [d["name"] for d in details],
+        "details": details,
+    }
+
+
+def keep_one_printing(conn):
+    """If nothing is being printed, the oldest waiting order starts printing."""
+    conn.execute(
+        """UPDATE pe_orders SET status = 'printing' WHERE id = (
+               SELECT id FROM pe_orders WHERE status = 'waiting' ORDER BY id LIMIT 1)
+           AND NOT EXISTS (SELECT 1 FROM pe_orders WHERE status = 'printing')"""
+    )
+
+
+def shop_is_open(conn):
+    row = conn.execute("SELECT value FROM pe_settings WHERE key = 'shop_open'").fetchone()
+    return not row or row["value"] != "0"
+
+
+# ------------------------------------------------------------ student side
+@app.get("/api/health")
+def health():
+    return {"ok": True}
+
+
+@app.get("/api/shop-status")
+def shop_status():
+    with db() as conn:
+        return {"open": shop_is_open(conn)}
+
+
+@app.post("/api/orders")
+def create_order(order: NewOrder):
+    for d in order.details:
+        d.check()
+    bw, colour, a3, amount = price(order.details)
+    with db() as conn:
+        if not shop_is_open(conn):
+            raise HTTPException(409, "The shop is not taking new orders right now")
+        details = encrypt_text(json.dumps([d.model_dump() for d in order.details]))
+        created = conn.execute(
+            """INSERT INTO pe_orders (request_id, name, bw, colour, a3, amount, details)
+               VALUES (%s, %s, %s, %s, %s, %s, %s)
+               ON CONFLICT (request_id) DO NOTHING RETURNING id""",
+            (order.request_id, encrypt_text(order.name), bw, colour, a3, amount, details),
+        ).fetchone()
+        row = created or conn.execute("SELECT id FROM pe_orders WHERE request_id = %s", (order.request_id,)).fetchone()
+        oid = row["id"]
+        if created:
+            conn.execute("UPDATE pe_orders SET token = 'PE-' || lpad(id::text, 3, '0') WHERE id = %s", (oid,))
+            for i, d in enumerate(order.details):
+                conn.execute(
+                    "INSERT INTO pe_order_files (order_id, idx, name, ext, size, chunks) VALUES (%s,%s,%s,%s,%s,%s)",
+                    (oid, i, encrypt_text(d.name), file_ext(d.name), d.size, d.chunks),
+                )
+        o = conn.execute("SELECT token, amount FROM pe_orders WHERE id = %s", (oid,)).fetchone()
+    return {"token": o["token"], "amount": o["amount"]}
+
+
+@app.put("/api/orders/{token}/files/{idx}/chunks/{n}")
+async def upload_chunk(token: str, idx: int, n: int, request: Request):
+    data = await request.body()
+    if len(data) > CHUNK_LIMIT:
+        raise HTTPException(413, "Chunk too large")
+    with db() as conn:
+        f = conn.execute(
+            """SELECT f.id, f.chunks, f.size, f.ext FROM pe_order_files f JOIN pe_orders o ON o.id = f.order_id
+               WHERE o.token = %s AND f.idx = %s AND o.status = 'uploading'""",
+            (token, idx),
+        ).fetchone()
+        if not f or not 0 <= n < f["chunks"]:
+            raise HTTPException(404, "Unknown file or chunk")
+        expected = CHUNK if n < f["chunks"] - 1 else f["size"] - CHUNK * (f["chunks"] - 1)
+        if len(data) != expected:
+            raise HTTPException(422, "Piece has the wrong size")
+        if n == 0 and not data.startswith(FILE_TYPES[f["ext"]][2]):
+            raise HTTPException(422, "The file content does not match its type")
+        conn.execute(
+            """INSERT INTO pe_file_chunks (file_id, n, data) VALUES (%s, %s, %s)
+               ON CONFLICT (file_id, n) DO UPDATE SET data = EXCLUDED.data""",
+            (f["id"], n, encrypt(data, f"{f['id']}:{n}".encode())),
+        )
+    return {"ok": True}
+
+
+@app.post("/api/orders/{token}/complete")
+def complete_order(token: str):
+    with db() as conn:
+        o = conn.execute("SELECT id, status FROM pe_orders WHERE token = %s", (token,)).fetchone()
+        if not o:
+            raise HTTPException(404, "Order not found")
+        if o["status"] == "uploading":
+            missing = conn.execute(
+                """SELECT count(*) AS c FROM pe_order_files f WHERE f.order_id = %s
+                   AND (SELECT count(*) FROM pe_file_chunks c WHERE c.file_id = f.id) < f.chunks""",
+                (o["id"],),
+            ).fetchone()["c"]
+            if missing:
+                raise HTTPException(409, "Some files are not fully uploaded")
+            conn.execute("UPDATE pe_orders SET status = 'waiting', paid_at = now() WHERE id = %s", (o["id"],))
+            keep_one_printing(conn)
+    return {"token": token}
+
+
+# ----------------------------------------------------------- shopkeeper side
+@app.get("/api/orders")
+def list_orders(x_shop_pin: Optional[str] = Header(None)):
+    require_pin(x_shop_pin)
+    with db() as conn:
+        # orders whose upload never finished are removed after an hour, so they don't fill the database
+        conn.execute("DELETE FROM pe_orders WHERE status = 'uploading' AND paid_at < now() - interval '1 hour'")
+        rows = conn.execute(
+            "SELECT * FROM pe_orders WHERE status NOT IN ('uploading', 'picked_up') ORDER BY id"
+        ).fetchall()
+        is_open = shop_is_open(conn)
+    return {"orders": [order_json(r) for r in rows], "open": is_open}
+
+
+@app.get("/api/orders/{token}")
+def get_order(token: str, x_shop_pin: Optional[str] = Header(None)):
+    require_pin(x_shop_pin)
+    with db() as conn:
+        o = conn.execute("SELECT * FROM pe_orders WHERE token = %s AND status <> 'uploading'", (token,)).fetchone()
+    if not o:
+        raise HTTPException(404, "Order not found")
+    return order_json(o)
+
+
+class StatusChange(BaseModel):
+    status: str
+
+
+@app.patch("/api/orders/{token}/status")
+def change_status(token: str, body: StatusChange, x_shop_pin: Optional[str] = Header(None)):
+    require_pin(x_shop_pin)
+    if body.status not in STATUSES:
+        raise HTTPException(422, "Bad status")
+    with db() as conn:
+        o = conn.execute(
+            "UPDATE pe_orders SET status = %s WHERE token = %s AND status <> 'uploading' RETURNING id",
+            (body.status, token),
+        ).fetchone()
+        if not o:
+            raise HTTPException(404, "Order not found")
+        if body.status == "picked_up":  # free the database space
+            conn.execute(
+                "DELETE FROM pe_file_chunks WHERE file_id IN (SELECT id FROM pe_order_files WHERE order_id = %s)",
+                (o["id"],),
+            )
+        keep_one_printing(conn)
+    return {"ok": True}
+
+
+@app.delete("/api/orders/{token}")
+def delete_order(token: str, x_shop_pin: Optional[str] = Header(None)):
+    """Remove an order and all of its files."""
+    require_pin(x_shop_pin)
+    with db() as conn:
+        gone = conn.execute("DELETE FROM pe_orders WHERE token = %s RETURNING id", (token,)).fetchone()
+        if not gone:
+            raise HTTPException(404, "Order not found")
+        keep_one_printing(conn)
+    return {"ok": True}
+
+
+class ShopOpen(BaseModel):
+    open: bool
+
+
+@app.put("/api/shop-status")
+def set_shop_status(body: ShopOpen, x_shop_pin: Optional[str] = Header(None)):
+    require_pin(x_shop_pin)
+    with db() as conn:
+        conn.execute(
+            """INSERT INTO pe_settings (key, value) VALUES ('shop_open', %s)
+               ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value""",
+            ("1" if body.open else "0",),
+        )
+    return {"open": body.open}
+
+
+@app.get("/api/orders/{token}/files/{idx}")
+def download_file(token: str, idx: int, x_shop_pin: Optional[str] = Header(None)):
+    require_pin(x_shop_pin)
+    with db() as conn:
+        f = conn.execute(
+            """SELECT f.id, f.name, f.ext FROM pe_order_files f JOIN pe_orders o ON o.id = f.order_id
+               WHERE o.token = %s AND f.idx = %s AND o.status <> 'uploading'""",
+            (token, idx),
+        ).fetchone()
+        if not f:
+            raise HTTPException(404, "File not found")
+        parts = conn.execute("SELECT n, data FROM pe_file_chunks WHERE file_id = %s ORDER BY n", (f["id"],)).fetchall()
+    if not parts:
+        raise HTTPException(410, "This file was deleted after pick-up")
+    try:
+        content = b"".join(decrypt(p["data"], f"{f['id']}:{p['n']}".encode()) for p in parts)
+        name = decrypt_text(f["name"])
+    except (InvalidTag, ValueError):
+        raise HTTPException(500, "Could not decrypt this file (the encryption key may have changed)")
+    safe = name.replace('"', "").encode("ascii", "ignore").decode() or "file"
+    mime = FILE_TYPES[f["ext"]][1]  # decided by the server, never by the browser
+    inline = "attachment" if f["ext"] in ("doc", "docx") else "inline"
+    return Response(
+        content,
+        media_type=mime,
+        headers={"Content-Disposition": f'{inline}; filename="{safe}"', "X-Content-Type-Options": "nosniff"},
+    )

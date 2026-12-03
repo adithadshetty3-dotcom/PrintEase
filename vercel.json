@@ -1,0 +1,4 @@
+{
+  "rewrites": [{ "source": "/api/(.*)", "destination": "/api/printease" }],
+  "functions": { "api/printease.py": { "maxDuration": 60 } }
+}

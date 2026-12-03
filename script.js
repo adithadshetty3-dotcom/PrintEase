@@ -110,12 +110,12 @@ function renderPdfs() {
     row.innerHTML = `
       <span class="file-icon">📄</span>
       <span class="meta">
-        <div class="fname">${file.name}</div>
+        <div class="fname">${esc(file.name)}</div>
         <div class="fsub">${formatSize(file.size)} • <span class="ready">Ready to Print</span></div>
       </span>
       <span class="actions">
-        <button class="icon-action" type="button" aria-label="Preview ${file.name}" title="Open document">👁</button>
-        <button class="icon-action" type="button" aria-label="Remove ${file.name}" data-idx="${idx}">✕</button>
+        <button class="icon-action" type="button" aria-label="Preview ${esc(file.name)}" title="Open document">👁</button>
+        <button class="icon-action" type="button" aria-label="Remove ${esc(file.name)}" data-idx="${idx}">✕</button>
       </span>`;
     row.querySelector('[aria-label^="Preview"]').addEventListener('click', () => openDocument(file));
     row.querySelector('[aria-label^="Remove"]').addEventListener('click', () => {
@@ -135,9 +135,9 @@ function renderPhotos() {
     tile.className = 'photo-tile';
     const url = URL.createObjectURL(file);
     tile.innerHTML = `
-      <img src="${url}" alt="${file.name}" />
-      <button class="remove" type="button" aria-label="Remove ${file.name}">✕</button>
-      <div class="caption">${file.name}</div>`;
+      <img src="${url}" alt="${esc(file.name)}" />
+      <button class="remove" type="button" aria-label="Remove ${esc(file.name)}">✕</button>
+      <div class="caption">${esc(file.name)}</div>`;
     tile.querySelector('.remove').addEventListener('click', () => {
       photoFiles.splice(idx, 1);
       renderPhotos();
@@ -158,25 +158,49 @@ document.getElementById('selectPhotoBtn').addEventListener('click', () => photoI
 document.getElementById('addMorePhoto').addEventListener('click', () => photoInput.click());
 addPhotoTile.addEventListener('click', () => photoInput.click());
 
-pdfInput.addEventListener('change', e => {
-  pdfFiles = pdfFiles.concat(Array.from(e.target.files));
-  renderPdfs();
-  pdfInput.value = '';
-});
-photoInput.addEventListener('change', e => {
-  photoFiles = photoFiles.concat(Array.from(e.target.files));
-  renderPhotos();
-  photoInput.value = '';
-});
+/* ---------- checks on every file before it is accepted ---------- */
+const DOC_EXT = ['pdf', 'doc', 'docx'];
+const IMG_EXT = ['png', 'jpg', 'jpeg', 'webp'];
+const MAX_FILE = 100 * 1024 * 1024;
+const MAX_FILES = 30;
+
+function esc(text) {
+  return String(text).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
+function extOf(name) { return name.includes('.') ? name.split('.').pop().toLowerCase() : ''; }
+
+function showUploadError(lines) {
+  const box = document.getElementById('uploadError');
+  box.hidden = !lines.length;
+  box.innerHTML = lines.map(esc).join('<br>');
+}
+
+// sorts the chosen files into documents and photos, and rejects the ones that are not allowed
+function acceptFiles(list) {
+  const problems = [];
+  const docs = [], imgs = [];
+  let total = pdfFiles.length + photoFiles.length;
+  for (const f of list) {
+    const ext = extOf(f.name);
+    if (!DOC_EXT.includes(ext) && !IMG_EXT.includes(ext)) problems.push(`${f.name}: only PDF, DOCX, PNG, JPG and WebP files are allowed.`);
+    else if (f.size === 0) problems.push(`${f.name}: the file is empty.`);
+    else if (f.size > MAX_FILE) problems.push(`${f.name}: bigger than 100 MB.`);
+    else if (/[\\/]/.test(f.name) || f.name.length > 200) problems.push(`${f.name}: the file name is not valid.`);
+    else if (total >= MAX_FILES) problems.push(`${f.name}: you can add at most ${MAX_FILES} files in one order.`);
+    else { (DOC_EXT.includes(ext) ? docs : imgs).push(f); total++; }
+  }
+  if (imgs.length) { photoFiles = photoFiles.concat(imgs); renderPhotos(); }
+  if (docs.length) { pdfFiles = pdfFiles.concat(docs); renderPdfs(); }
+  showUploadError(problems);
+}
+
+pdfInput.addEventListener('change', e => { acceptFiles(Array.from(e.target.files)); pdfInput.value = ''; });
+photoInput.addEventListener('change', e => { acceptFiles(Array.from(e.target.files)); photoInput.value = ''; });
 
 ['dragenter', 'dragover'].forEach(evt => dropzone.addEventListener(evt, e => { e.preventDefault(); dropzone.classList.add('dragover'); }));
 ['dragleave', 'drop'].forEach(evt => dropzone.addEventListener(evt, e => { e.preventDefault(); dropzone.classList.remove('dragover'); }));
 dropzone.addEventListener('drop', e => {
-  const dropped = Array.from(e.dataTransfer.files);
-  const imgs = dropped.filter(f => f.type.startsWith('image/'));
-  const docs = dropped.filter(f => !f.type.startsWith('image/'));
-  if (imgs.length) { photoFiles = photoFiles.concat(imgs); renderPhotos(); }
-  if (docs.length) { pdfFiles = pdfFiles.concat(docs); renderPdfs(); }
+  acceptFiles(Array.from(e.dataTransfer.files));
 });
 
 continueBtn.addEventListener('click', async () => {
@@ -565,8 +589,14 @@ function renderPay() {
   updatePayButton();
 }
 
+// letters (any language), digits, spaces and . ' - _ only, 1 to 40 characters
+function nameIsValid(name) { return /^[\p{L}\p{M}\p{N} _.'-]{1,40}$/u.test(name); }
+
 function updatePayButton() {
-  payNowBtn.disabled = orderPaid || !nameInput.value.trim() || orderTotals().count === 0;
+  const name = nameInput.value.trim();
+  const bad = name !== '' && !nameIsValid(name);
+  document.getElementById('nameError').hidden = !bad;
+  payNowBtn.disabled = orderPaid || !name || bad || orderTotals().count === 0;
 }
 
 /* ---------- pop-up window ---------- */
@@ -601,9 +631,71 @@ function askPaymentResult() {
   });
 }
 
-function paymentSuccess() {
-  // temporary token made in the browser; later the backend must generate it
-  const token = 'PE-' + Math.floor(1000 + Math.random() * 9000);
+/* ---------- send the paid order to the server ---------- */
+const CHUNK = 3 * 1024 * 1024;           // files are sent in 3 MB pieces (server limit is 4.5 MB)
+const requestId = `${Date.now()}-${Math.random().toString(36).slice(2, 12)}`;   // retrying never makes a second order
+let busy = false;
+
+async function callApi(path, options = {}) {
+  const res = await fetch(path, { ...options, signal: AbortSignal.timeout(60000) });
+  if (!res.ok) {
+    let msg = `Server error ${res.status}`;
+    try { msg = (await res.json()).detail || msg; } catch (e) {}
+    throw new Error(typeof msg === 'string' ? msg : 'Please check your order and try again');
+  }
+  return res.json();
+}
+
+// documents that have at least one sheet selected
+function orderDocs() { return docSources.filter(s => s.sheets.some(x => x.checked)); }
+
+async function sendOrder(progress) {
+  const docs = orderDocs();
+  const details = docs.map(s => ({
+    name: s.name, type: s.type, pages: s.pages || 1,
+    paper: s.settings.paper, sides: s.settings.sides, layout: s.settings.layout, copies: s.settings.copies,
+    size: s.file.size, chunks: Math.max(1, Math.ceil(s.file.size / CHUNK)),
+    sheets: s.sheets.filter(x => x.checked).map(x => ({ name: x.name, pages: x.pages, mode: x.mode })),
+  }));
+  const order = await callApi('/api/orders', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ request_id: requestId, name: nameInput.value.trim(), details }),
+  });
+  for (let i = 0; i < docs.length; i++) {
+    for (let n = 0; n < details[i].chunks; n++) {
+      progress(`Uploading file ${i + 1} of ${docs.length}…`);
+      await callApi(`/api/orders/${order.token}/files/${i}/chunks/${n}`, {
+        method: 'PUT', headers: { 'Content-Type': 'application/octet-stream' },
+        body: docs[i].file.slice(n * CHUNK, (n + 1) * CHUNK),
+      });
+    }
+  }
+  await callApi(`/api/orders/${order.token}/complete`, { method: 'POST' });
+  return order.token;
+}
+
+async function paymentSuccess() {
+  if (busy) return;
+  busy = true;
+  successOpen = false;
+  openModal({ icon: '⏳', title: 'Placing your order…', text: 'Please keep this page open.', buttons: [] });
+  let token;
+  try {
+    token = await sendOrder(text => { document.getElementById('modalText').textContent = text; });
+  } catch (err) {
+    console.warn('Order failed', err);
+    busy = false;
+    openModal({
+      icon: '⚠️', title: 'Could not place the order',
+      text: `${err.message}. You have not been charged twice; try again.`,
+      buttons: [
+        { label: 'Try again', action: paymentSuccess },
+        { label: 'Cancel', action: () => payModal.close() },
+      ],
+    });
+    return;
+  }
+  busy = false;
   orderPaid = true;
   successOpen = true;
   remember('printeaseToken', token);
@@ -634,7 +726,7 @@ function paymentFailure() {
 }
 
 // the success pop-up closes only with the Done button, even if Esc is pressed
-payModal.addEventListener('cancel', e => { if (successOpen) e.preventDefault(); });
+payModal.addEventListener('cancel', e => { if (successOpen || busy) e.preventDefault(); });
 payModal.addEventListener('close', () => { if (successOpen) payModal.showModal(); });
 
 function showToken(token) {
@@ -642,9 +734,15 @@ function showToken(token) {
   document.getElementById('tokenBanner').hidden = !token;
 }
 
-document.getElementById('payForm').addEventListener('submit', e => {
+document.getElementById('payForm').addEventListener('submit', async e => {
   e.preventDefault();
   if (payNowBtn.disabled) return;
+  let open = true;
+  try { open = (await callApi('/api/shop-status')).open; } catch (err) {}
+  if (!open) {
+    openModal({ icon: '⏸️', title: 'Shop is paused', text: 'The shop is not taking new orders right now. Please try again shortly.', buttons: [{ label: 'OK', action: () => payModal.close() }] });
+    return;
+  }
   remember('printeaseName', nameInput.value.trim());
   askPaymentResult();
 });

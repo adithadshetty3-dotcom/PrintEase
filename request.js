@@ -1,64 +1,11 @@
-
-document.addEventListener('DOMContentLoaded', function () {
-
-  // BACKWARD ARROW - RETURN TO SHOPKEEPER DASHBOARD
-  const backBtn = document.getElementById('backBtn');
-
-  backBtn.addEventListener('click', function () {
-
-    window.location.href = 'shop.html';
-
-  });
-
-
-  // FORWARD ARROW
-  const forwardBtn = document.getElementById('forwardBtn');
-
-  forwardBtn.addEventListener('click', function () {
-
-    window.history.forward();
-
-  });
-
-
-  // SHOW THE REAL ORDER (falls back to the sample content when opened without a token)
-  const token = new URLSearchParams(location.search).get('token');
-
-  function pinHeader() {
-    let pin = sessionStorage.getItem('printeasePin');
-    if (!pin) {
-      pin = prompt('Enter the shop PIN');
-      if (pin) sessionStorage.setItem('printeasePin', pin.trim());
-    }
-    return { 'X-Shop-Pin': (pin || '').trim() };
-  }
-
-  async function loadOrder() {
-    try {
-      const res = await fetch('/api/orders/' + encodeURIComponent(token), { headers: pinHeader() });
-      if (res.status === 401) { sessionStorage.removeItem('printeasePin'); throw new Error('Wrong PIN. Reload to try again.'); }
-      if (!res.ok) throw new Error('Order not found');
-      renderOrder(await res.json());
-    } catch (err) {
-      document.querySelector('.request-status').textContent = err.message;
-    }
-  }
-  // without a token the page keeps its sample content
-  if (token) loadOrder();
-
-  // open a stored file in a new tab (the PIN must be sent, so it is fetched first)
-  async function openFile(orderToken, idx) {
-    const tab = window.open('', '_blank');
-    try {
-      const res = await fetch(`/api/orders/${encodeURIComponent(orderToken)}/files/${idx}`, { headers: pinHeader() });
-      if (!res.ok) throw new Error(res.status === 410 ? 'This file was deleted after pick-up.' : 'Could not open the file.');
-      const blob = await res.blob();
-      if (tab) tab.location.href = URL.createObjectURL(blob);
-    } catch (err) {
-      if (tab) tab.close();
-      alert(err.message);
-    }
-  }
+(function () {
+  'use strict';
+  const $ = id => document.getElementById(id);
+  const token = new URLSearchParams(location.search).get('token') || '';
+  const plural = (n, w) => `${n} ${n === 1 ? w : w + 's'}`;
+  const inr = n => '₹' + Number(n || 0).toLocaleString('en-IN');
+  const sleep = ms => new Promise(r => setTimeout(r, ms));
+  let order = null;
 
   function make(tag, cls, text) {
     const e = document.createElement(tag);
@@ -66,92 +13,174 @@ document.addEventListener('DOMContentLoaded', function () {
     if (text !== undefined) e.textContent = text;
     return e;
   }
-  function plural(n, w) { return `${n} ${n === 1 ? w : (w === 'copy' ? 'copies' : w + 's')}`; }
 
-  function renderOrder(o) {
-    const studentName = o.student.includes('@') ? o.student.split('@')[0] : o.student;
-    document.querySelector('.request-status').textContent = `${o.token} · ${studentName}`;
-
-    const [filesPanel, settingsPanel] = document.querySelectorAll('.left-column .panel');
-
-    // 01 files
-    filesPanel.querySelectorAll('.file-item').forEach(e => e.remove());
-    o.details.forEach((d, idx) => {
-      const item = make('div', 'file-item');
-      item.append(make('div', 'file-icon ' + (d.type === 'pdf' ? 'pdf' : 'image'), d.type === 'pdf' ? 'PDF' : 'IMG'));
-      const info = make('div', 'file-info');
-      info.append(make('h3', '', d.name),
-        make('p', '', d.type === 'pdf' ? `Document · ${plural(d.pages, 'page')}` : 'Image'));
-      const open = make('button', 'verified open-file', 'Open file ↗');
-      open.type = 'button';
-      open.addEventListener('click', () => openFile(o.token, idx));
-      item.append(info, open);
-      filesPanel.appendChild(item);
-    });
-
-    // 02 settings of each file
-    settingsPanel.querySelector('h2').textContent = 'Print Settings';
-    settingsPanel.querySelector('.panel-description').textContent = 'Paper, sides and copies chosen for each file.';
-    settingsPanel.querySelector('.layout-options').remove();
-    settingsPanel.querySelector('.selection-note').remove();
-    o.details.forEach(d => {
-      const item = make('div', 'file-item');
-      const info = make('div', 'file-info');
-      const middle = d.type === 'pdf'
-        ? (d.sides === 'double' ? 'Double-sided' : 'Single-sided')
-        : plural(d.layout, 'photo') + ' per sheet';
-      info.append(make('h3', '', d.name),
-        make('p', '', `${d.paper.toUpperCase()} · ${middle} · ${plural(d.copies, 'copy')}`));
-      item.appendChild(info);
-      settingsPanel.appendChild(item);
-    });
-
-    // 03 sheets
-    document.querySelector('.settings-panel .purple-tag').textContent =
-      plural(o.details.reduce((n, d) => n + d.sheets.length, 0), 'sheet');
-    document.querySelector('.printing-sides').remove();
-    const list = document.querySelector('.sheet-list');
-    list.innerHTML = '';
-    let n = 0;
-    o.details.forEach(d => d.sheets.forEach(s => {
-      n += 1;
-      const row = make('div', 'sheet-row');
-      row.append(make('span', 'sheet-number', String(n)));
-      const info = make('div', 'sheet-info');
-      info.append(make('h3', '', s.name), make('p', '', `${d.name} · ${s.pages}`));
-      row.append(info, make('span', 'sheet-type ' + (s.mode === 'bw' ? 'bw-type' : 'colour-type'), s.mode === 'bw' ? 'B&W' : 'Colour'));
-      list.appendChild(row);
-    }));
-
-    // payment
-    let text = `${o.bw} B&W × ₹1 + ${o.colour} Colour × ₹5`;
-    if (o.a3 > 0) text += ` + ${o.a3} A3 × ₹2`;
-    document.querySelector('.price-breakdown strong').textContent = text + ' (incl. copies)';
-    document.querySelector('.total-row strong').textContent = `₹${Number(o.amount).toFixed(2)}`;
+  // the PIN is typed on the queue page; without it, go there first
+  function pin() {
+    const p = sessionStorage.getItem('printeasePin');
+    if (!p) location.href = 'shop.html';
+    return p || '';
+  }
+  async function api(path, options = {}) {
+    const res = await fetch(path, { ...options, headers: { 'Content-Type': 'application/json', 'X-Shop-Pin': pin(), ...(options.headers || {}) } });
+    if (res.status === 401) { sessionStorage.removeItem('printeasePin'); location.href = 'shop.html'; throw new Error('PIN'); }
+    if (!res.ok) {
+      let detail = '';
+      try { detail = (await res.json()).detail; } catch (e) {}
+      throw new Error(detail || 'Server error ' + res.status);
+    }
+    return res.json();
   }
 
-  // CONTINUE TO PRINT
-  const continueBtn = document.getElementById('continuePrintBtn');
+  async function fileBlob(idx) {
+    const res = await fetch(`/api/orders/${encodeURIComponent(token)}/files/${idx}`, { headers: { 'X-Shop-Pin': pin() } });
+    if (!res.ok) throw new Error(res.status === 410 ? 'This file was deleted after pick-up.' : 'Could not get the file.');
+    return res.blob();
+  }
+  async function openFile(idx) {
+    const tab = window.open('', '_blank');
+    try {
+      const blob = await fileBlob(idx);
+      if (tab) tab.location.href = URL.createObjectURL(blob);
+    } catch (err) { if (tab) tab.close(); alert(err.message); }
+  }
+  function saveBlob(blob, name) {
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = name;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 15000);
+  }
+  async function downloadFile(idx, name, button) {
+    button.disabled = true;
+    try { saveBlob(await fileBlob(idx), name); } catch (err) { alert(err.message); }
+    button.disabled = false;
+  }
 
-  continueBtn.addEventListener('click', function () {
+  function renderFile(d, idx) {
+    const sum = order.summary.files[idx];
+    const card = make('article', 'file-card');
 
-    if (continueBtn.disabled) {
-      return;
-    }
+    const top = make('div', 'file-top');
+    top.append(make('div', 'file-icon ' + (d.type === 'pdf' ? '' : 'image'), d.type === 'pdf' ? 'DOC' : 'IMG'));
+    const info = make('div', 'file-info');
+    info.append(make('h3', '', d.name),
+      make('p', '', d.type === 'pdf' ? `${plural(d.pages, 'page')} · ${plural(d.sheets.length, 'sheet')} to print` : 'Photo · 1 sheet'));
+    const btns = make('div', 'file-btns');
+    const open = make('button', 'act-btn', 'Open'); open.type = 'button';
+    open.addEventListener('click', () => openFile(idx));
+    const dl = make('button', 'act-btn primary', '⬇ Download'); dl.type = 'button';
+    dl.addEventListener('click', () => downloadFile(idx, d.name, dl));
+    btns.append(open, dl);
+    top.append(info, btns);
+    card.appendChild(top);
 
-    continueBtn.disabled = true;
-
-    continueBtn.innerHTML =
-      'Print Request Initiated ✓';
-
-    continueBtn.classList.add('printing');
-
-    alert(
-      'Print request initiated successfully!\n\n' +
-      'Complete the printing process. After printing, ' +
-      'return to the dashboard and click Mark as Ready.'
+    card.appendChild(make('div', 'param-label', 'PRINT SETTINGS'));
+    const tiles = make('div', 'tiles');
+    const tile = (label, value, cls, note) => {
+      const t = make('div', 'tile ' + (cls || ''));
+      t.append(make('small', '', label), make('strong', '', value));
+      if (note) t.append(make('em', '', note));
+      return t;
+    };
+    const allBw = sum.colour === 'All B&W' || sum.colour === 'B&W';
+    tiles.append(
+      tile('COLOUR', sum.colour, allBw ? 'on-violet' : 'on-colour', d.type === 'pdf' ? sum.pages : sum.pages),
+      tile('PAPER SIZE', d.paper.toUpperCase() + (d.paper === 'a3' ? ' (A3)' : ' Standard'), 'on-teal'),
+      d.type === 'pdf'
+        ? tile('PRINT ON', d.sides === 'double' ? 'Both sides (front & back)' : 'One side only', 'on-violet')
+        : tile('PHOTO LAYOUT', d.layout === 1 ? '1 photo per sheet' : `${d.layout} photos per sheet`, 'on-violet'),
+      tile('COPIES', plural(d.copies, 'copy').replace('copys', 'copies'), 'on-violet')
     );
+    card.appendChild(tiles);
 
+    // sheet by sheet
+    const box = make('details', 'sheets-box');
+    box.open = d.sheets.length <= 12;
+    box.append(make('summary', '', `Sheet by sheet (${d.sheets.length})`));
+    const grid = make('div', 'sheet-grid');
+    d.sheets.forEach((s, i) => {
+      const chip = make('div', 'sheet-chip ' + (s.mode === 'colour' ? 'colour' : ''));
+      const label = make('b', '', `${i + 1} · ${s.pages}`);
+      chip.append(label, make('span', '', s.mode === 'colour' ? 'Colour' : 'B&W'));
+      grid.appendChild(chip);
+    });
+    box.appendChild(grid);
+    card.appendChild(box);
+    return card;
+  }
+
+  const STATUS = { waiting: 'Waiting', printing: 'Printing', ready: 'Ready', picked_up: 'Picked up' };
+
+  function renderOrder(o) {
+    order = o;
+    $('reqToken').textContent = o.token;
+    $('reqSub').textContent = `${o.student} · paid at ${new Date(o.paidAt).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' })}`;
+    const st = $('reqStatus');
+    st.textContent = STATUS[o.status] || o.status;
+    st.className = 'status ' + (o.status === 'picked_up' ? 'ready' : o.status);
+
+    const files = $('reqFiles');
+    files.innerHTML = '';
+    o.details.forEach((d, i) => files.appendChild(renderFile(d, i)));
+
+    $('sumLine').textContent = o.summary.line;
+    $('sumName').textContent = o.student;
+    $('sumTime').textContent = new Date(o.paidAt).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' });
+    $('sumFiles').textContent = plural(o.details.length, 'file');
+    $('sumSheets').textContent = o.bw + o.colour;
+    const rows = $('priceRows');
+    rows.innerHTML = '';
+    const row = (label, value) => { const r = make('div', 'pr'); r.append(make('span', '', label), make('span', '', value)); rows.appendChild(r); };
+    if (o.bw) row(`Black & White (${plural(o.bw, 'sheet')} × ₹1)`, inr(o.bw));
+    if (o.colour) row(`Colour (${plural(o.colour, 'sheet')} × ₹5)`, inr(o.colour * 5));
+    if (o.a3) row(`A3 paper extra (${plural(o.a3, 'sheet')} × ₹2)`, inr(o.a3 * 2));
+    $('sumTotal').textContent = inr(o.amount);
+
+    const ready = o.status === 'ready';
+    const done = o.status === 'picked_up';
+    const readyBtn = $('readyBtn');
+    readyBtn.textContent = ready || done ? '✓ Ready' : 'Mark as Ready';
+    readyBtn.disabled = ready || done;
+    readyBtn.classList.toggle('done', ready || done);
+    readyBtn.classList.toggle('primary', !ready && !done);
+    $('pickupBtn').disabled = !ready;
+    $('pickupBtn').classList.toggle('pickup', ready);
+    $('reqNote').hidden = !done;
+    $('reqNote').textContent = 'This order was picked up. Its files are removed shortly; you can undo from the queue page.';
+  }
+
+  async function load() {
+    try {
+      renderOrder(await api('/api/orders/' + encodeURIComponent(token)));
+    } catch (err) {
+      if (err.message === 'PIN') return;
+      $('reqSub').textContent = 'This order was not found. It may have been cleared after pick-up.';
+      $('reqStatus').textContent = '—';
+    }
+  }
+
+  async function setStatus(status, button) {
+    button.disabled = true;
+    try {
+      await api(`/api/orders/${encodeURIComponent(token)}/status`, { method: 'PATCH', body: JSON.stringify({ status }) });
+      if (status === 'picked_up') { location.href = 'shop.html'; return; }
+      await load();
+    } catch (err) { alert(err.message); load(); }
+  }
+  $('readyBtn').addEventListener('click', e => setStatus('ready', e.currentTarget));
+  $('pickupBtn').addEventListener('click', e => setStatus('picked_up', e.currentTarget));
+  $('downloadAllBtn').addEventListener('click', async e => {
+    const btn = e.currentTarget;
+    if (!order) return;
+    btn.disabled = true;
+    try {
+      for (let i = 0; i < order.details.length; i++) { saveBlob(await fileBlob(i), order.details[i].name); await sleep(500); }
+    } catch (err) { alert(err.message); }
+    btn.disabled = false;
   });
 
-});
+  if (!token) { $('reqSub').textContent = 'Open an order from the live queue.'; }
+  else load();
+})();

@@ -1,362 +1,368 @@
-
 (function () {
+  'use strict';
   const PIN_KEY = 'printeasePin';
-
-  const queueBody = document.getElementById('queueBody');
-  const filesModal = document.getElementById('filesModal');
-  const openTokens = new Set();
+  const $ = id => document.getElementById(id);
+  const sleep = ms => new Promise(r => setTimeout(r, ms));
 
   function esc(value) {
-    return String(value ?? '').replace(/[&<>"']/g, c => ({
-      '&': '&amp;', '<': '&lt;', '>': '&gt;',
-      '"': '&quot;', "'": '&#39;'
-    }[c]));
+    return String(value ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   }
+  const clock = t => new Date(t).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' });
+  const inr = n => '₹' + Number(n || 0).toLocaleString('en-IN');
 
-  function studentName(email) {
-    const name = String(email || 'Student').split('@')[0];
-    return name.split(/[._-]/).filter(Boolean)
-      .map(part => part.charAt(0).toUpperCase() + part.slice(1))
-      .join(' ');
-  }
-
-  function clock(time) {
-    return new Date(time).toLocaleTimeString('en-US', {
-      hour: 'numeric', minute: '2-digit'
-    });
-  }
-
-  let orders = [];
+  let orders = [];       // paid orders still to handle (waiting / printing / ready)
+  let recent = [];       // picked up, still inside the undo window
   let shopOpen = true;
+  let bufferMin = 30;
+  let skew = 0;          // server clock minus this computer's clock
+  let lastSig = '';
+  let view = 'queue';
+  let range = 'week';
+  const openTokens = new Set();
+  const seen = new Set();
+  let firstLoad = true;
 
-  // ---- talking to the server (the shopkeeper PIN is asked once per browser tab)
-  function askPin(message) {
-    const pin = prompt(message || 'Enter the shop PIN');
-    if (pin) sessionStorage.setItem(PIN_KEY, pin.trim());
-    return pin;
+  // ---------------------------------------------------------------- PIN
+  const waiters = [];
+  function showLock(message) {
+    $('pinLock').hidden = false;
+    $('pinError').textContent = message || '';
+    $('pinInput').value = '';
+    $('pinInput').focus();
   }
+  function getPin() {
+    const pin = sessionStorage.getItem(PIN_KEY);
+    if (pin) return Promise.resolve(pin);
+    return new Promise(resolve => { waiters.push(resolve); showLock(); });
+  }
+  $('pinForm').addEventListener('submit', e => {
+    e.preventDefault();
+    const value = $('pinInput').value.trim();
+    if (!value) return;
+    sessionStorage.setItem(PIN_KEY, value);
+    $('pinLock').hidden = true;
+    waiters.splice(0).forEach(resolve => resolve(value));
+    if (view === 'queue') refresh(); else loadStats();
+  });
 
   async function api(path, options = {}) {
-    const pin = sessionStorage.getItem(PIN_KEY) || askPin();
-    if (!pin) throw new Error('NOPIN');
+    const pin = await getPin();
     const res = await fetch(path, {
       ...options,
-      headers: { 'Content-Type': 'application/json', 'X-Shop-Pin': pin, ...(options.headers || {}) }
+      headers: { 'Content-Type': 'application/json', 'X-Shop-Pin': pin, ...(options.headers || {}) },
     });
-    if (res.status === 401) { sessionStorage.removeItem(PIN_KEY); throw new Error('BADPIN'); }
-    if (!res.ok) throw new Error('Server error ' + res.status);
+    if (res.status === 401) {
+      sessionStorage.removeItem(PIN_KEY);
+      showLock('Wrong PIN. Please try again.');
+      throw new Error('BADPIN');
+    }
+    if (!res.ok) {
+      let detail = '';
+      try { detail = (await res.json()).detail; } catch (e) {}
+      const err = new Error(detail || 'Server error ' + res.status);
+      err.status = res.status;
+      throw err;
+    }
     return res.json();
   }
 
-  function showMessage(text) {
-    queueBody.innerHTML = `<tr><td class="queue-empty" colspan="10">${esc(text)}</td></tr>`;
-  }
-
+  // ---------------------------------------------------------------- polling (only redraws when something changed)
+  let polling = false;
   async function refresh() {
+    if (polling || view !== 'queue') return;
+    polling = true;
     try {
-      const data = await api('/api/orders');
-      orders = data.orders;
-      shopOpen = data.open;
-      renderShop();
+      applyData(await api('/api/orders'));
+      $('connNote').hidden = true;
     } catch (err) {
-      if (err.message === 'BADPIN') {
-        if (askPin('Wrong PIN. Please try again.')) return refresh();
-        showMessage('A PIN is needed to open the terminal. Reload the page to try again.');
-      } else if (err.message === 'NOPIN') {
-        showMessage('A PIN is needed to open the terminal. Reload the page to try again.');
-      } else {
-        showMessage('Cannot reach the server. Retrying…');
-      }
+      if (err.message !== 'BADPIN') $('connNote').hidden = false;
+    } finally {
+      polling = false;
     }
   }
 
-  // Show all orders except those already picked up.
-  function activeOrders() {
-    return orders.filter(order => order.status !== 'picked_up');
+  function applyData(d) {
+    orders = d.orders;
+    recent = d.recent;
+    shopOpen = d.open;
+    bufferMin = d.bufferMinutes;
+    skew = d.serverTime - Date.now();
+    const sig = JSON.stringify([orders.map(o => [o.token, o.status, o.summary.line, o.amount, o.student]), recent.map(o => o.token), shopOpen]);
+    if (sig === lastSig) { renderRecent(); return; }   // nothing changed: leave the screen alone
+    lastSig = sig;
+    renderAll();
   }
 
-  // Create only the backward arrow.
-  function createNavigation() {
-    const titleRow = document.querySelector('.shop-title-row');
-
-    if (!titleRow || document.getElementById('queueNavigation')) return;
-
-    const nav = document.createElement('div');
-    nav.id = 'queueNavigation';
-    nav.className = 'top-nav';
-
-    nav.innerHTML = `
-      <button class="nav-arrow" id="backBtn" type="button"
-        aria-label="Go to Welcome Page" title="Back to Welcome Page">
-        <svg width="18" height="18" viewBox="0 0 24 24"
-          fill="none" stroke="currentColor" stroke-width="2"
-          stroke-linecap="round" stroke-linejoin="round">
-          <path d="M19 12H5"/>
-          <path d="m12 19-7-7 7-7"/>
-        </svg>
-      </button>
-    `;
-
-    const actions = document.querySelector('.shop-actions');
-    actions.insertBefore(nav, actions.firstChild);
-
-    document.getElementById('backBtn').addEventListener(
-      'click', () => {
-        window.location.href = 'index.html';
-      }
-    );
+  function renderAll() {
+    renderHeaderState();
+    renderStats();
+    renderQueue();
+    renderRecent();
   }
 
+  // ---------------------------------------------------------------- header
   function renderDate() {
-    const now = new Date();
-    const day = now.toLocaleDateString('en-US', {
-      weekday: 'long', month: 'long', day: 'numeric'
-    });
-
-    document.getElementById('shopDate').textContent =
-      `${day} at ${clock(now.getTime())}`;
+    $('shopDate').textContent = new Date().toLocaleString('en-IN', { weekday: 'long', day: 'numeric', month: 'long', hour: 'numeric', minute: '2-digit' });
+  }
+  function renderHeaderState() {
+    $('shopStatus').classList.toggle('paused', !shopOpen);
+    $('shopStatusText').textContent = shopOpen ? 'Shop open' : 'Orders paused';
+    $('pauseBtnText').textContent = shopOpen ? 'Pause new orders' : 'Resume orders';
+    $('navCount').textContent = orders.length;
   }
 
-  function renderShopState() {
-    const status = document.getElementById('shopStatus');
-
-    status.classList.toggle('open', shopOpen);
-    status.classList.toggle('paused', !shopOpen);
-
-    document.getElementById('shopStatusText').textContent =
-      shopOpen ? 'Shop open' : 'Orders paused';
-
-    document.getElementById('pauseBtnText').textContent =
-      shopOpen ? 'Pause new orders' : 'Resume orders';
-  }
-
+  // ---------------------------------------------------------------- stat cards
   function renderStats() {
-    const list = activeOrders();
-
-    const printing = list.filter(
-      order => order.status === 'printing'
-    ).length;
-
-    const bw = list.reduce((sum, order) => sum + Number(order.bw || 0), 0);
-    const colour = list.reduce((sum, order) => sum + Number(order.colour || 0), 0);
-
-    document.getElementById('statQueue').textContent = list.length;
-    document.getElementById('navCount').textContent = list.length;
-
-    document.getElementById('statQueueSub').innerHTML =
-      `<span class="hot">• ${printing} Printing</span> · ${list.length - printing} waiting`;
-
-    document.getElementById('statSheets').textContent = bw + colour;
-
-    document.getElementById('statSheetsSub').innerHTML =
-      `${bw} B&W | <span class="hot">${colour} Colour</span>`;
+    const printing = orders.filter(o => o.status === 'printing');
+    const waiting = orders.filter(o => o.status === 'waiting');
+    const ready = orders.filter(o => o.status === 'ready');
+    const toPrint = [...printing, ...waiting];
+    const bw = toPrint.reduce((n, o) => n + o.bw, 0);
+    const colour = toPrint.reduce((n, o) => n + o.colour, 0);
+    $('statQueue').textContent = orders.length;
+    $('statQueueSub').innerHTML = `<b>${printing.length} printing</b> · ${waiting.length} waiting · ${ready.length} ready`;
+    $('statSheets').textContent = bw + colour;
+    $('statSheetsSub').innerHTML = `${bw} B&amp;W | <b>${colour} colour</b>`;
+    $('statPending').textContent = waiting.length;
+    const sheetsWaiting = waiting.reduce((n, o) => n + o.bw + o.colour, 0);
+    $('statPendingSub').textContent = waiting.length ? `jobs buffered · about ${Math.max(1, Math.ceil(sheetsWaiting * 4 / 60))} min of printing` : 'no jobs waiting';
+    $('statReady').textContent = ready.length;
+    $('statReadySub').textContent = ready.length ? `next to collect: ${ready[0].token}` : 'nothing waiting for collection';
   }
 
-  function modePills(order) {
-    let html = '';
+  // ---------------------------------------------------------------- queue table
+  const STATUS_LABEL = { waiting: 'Waiting', printing: 'Printing', ready: 'Ready' };
+  const CHEVRON = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>';
 
-    if (order.colour > 0) {
-      html += `<span class="mode-pill colour">${order.colour} colour</span>`;
-    }
-
-    if (order.bw > 0) {
-      html += `<span class="mode-pill bw">${order.bw} B&W</span>`;
-    }
-
-    return `<div class="mode-pills">${html}</div>`;
+  function detailRow(o) {
+    const files = o.summary.files.map(f => {
+      const sides = f.type === 'pdf' ? (f.sides === 'double' ? 'Both sides' : 'One side only') : f.pages;
+      const colourClass = /^All B&W$/.test(f.colour) || f.colour === 'B&W' ? '' : ' colour';
+      return `<div class="detail-file"><b>${esc(f.name)}</b>
+        <span>${f.sheets} sheet${f.sheets === 1 ? '' : 's'}${f.copies > 1 ? ' × ' + f.copies + ' copies' : ''}</span>
+        <span class="chip">${esc(f.paper)}</span><span class="chip">${esc(sides)}</span>
+        <span class="chip${colourClass}">${esc(f.colour)}</span>
+        ${f.type === 'pdf' ? `<span class="chip">${esc(f.pages)}</span>` : ''}</div>`;
+    }).join('');
+    return `<tr class="row-detail"><td colspan="9"><div class="detail-box">${files}</div></td></tr>`;
   }
-
-  const chevron = `
-    <svg width="14" height="14" viewBox="0 0 24 24"
-      fill="none" stroke="currentColor" stroke-width="2.4"
-      stroke-linecap="round" stroke-linejoin="round">
-      <path d="m6 9 6 6 6-6"/>
-    </svg>`;
 
   function renderQueue() {
-    const list = activeOrders();
-
-    if (list.length === 0) {
-      queueBody.innerHTML = `
-        <tr>
-          <td class="queue-empty" colspan="10">
-            No paid orders right now. New orders appear here after payment.
-          </td>
-        </tr>`;
+    const body = $('queueBody');
+    if (orders.length === 0) {
+      body.innerHTML = '<tr><td class="queue-empty" colspan="9">No paid orders right now. New orders appear here after payment.</td></tr>';
+      firstLoad = false;
       return;
     }
+    body.innerHTML = orders.map((o, i) => {
+      const ready = o.status === 'ready';
+      const open = openTokens.has(o.token);
+      const isNew = !firstLoad && !seen.has(o.token);
+      seen.add(o.token);
+      const t = esc(o.token);
+      return `<tr class="row row-${o.status}${isNew ? ' new' : ''}" data-token="${t}">
+        <td>${i + 1}</td>
+        <td class="c-token"><span class="token">${t}</span><small>${clock(o.paidAt)}</small></td>
+        <td class="c-name" title="${esc(o.student)}">${esc(o.student)}</td>
+        <td><div class="sum-line" title="${esc(o.summary.line)}">${esc(o.summary.line)}</div></td>
+        <td>${o.bw + o.colour}</td>
+        <td class="c-amount">${inr(o.amount)}</td>
+        <td><span class="status ${o.status}">${STATUS_LABEL[o.status] || o.status}</span></td>
+        <td class="c-act">
+          <button class="act-btn" type="button" data-act="open" data-token="${t}">Open File</button>
+          <button class="act-btn icon" type="button" data-act="download" data-token="${t}" title="Download the file(s)" aria-label="Download files of ${t}">⬇</button>
+          ${ready
+            ? '<button class="act-btn done" type="button" disabled>✓ Ready</button>'
+            : `<button class="act-btn primary" type="button" data-act="ready" data-token="${t}">Mark as Ready</button>`}
+          <button class="act-btn${ready ? ' pickup' : ''}" type="button" data-act="picked-up" data-token="${t}" ${ready ? '' : 'disabled'}>Picked Up</button>
+        </td>
+        <td><button class="expand-btn" type="button" data-act="toggle" data-token="${t}" aria-expanded="${open}" aria-label="Show details of ${t}">${CHEVRON}</button></td>
+      </tr>${open ? detailRow(o) : ''}`;
+    }).join('');
+    firstLoad = false;
+  }
 
-    queueBody.innerHTML = list.map((order, index) => {
-      const printing = order.status === 'printing';
-      const ready = order.status === 'ready';
-      const expanded = openTokens.has(order.token);
+  // ---------------------------------------------------------------- recently picked up (undo window)
+  function minutesSince(ms) { return Math.max(0, Math.floor((Date.now() + skew - ms) / 60000)); }
 
-      return `
-        <tr class="${printing ? 'is-printing' : ''} ${expanded ? 'open' : ''}">
-          <td class="td-num">${index + 1}</td>
-
-          <td class="td-token">
-            <span class="token-chip">${esc(order.token)}</span>
-          </td>
-
-          <td class="td-student detail" data-label="STUDENT">
-            ${esc(studentName(order.student))}
-          </td>
-
-          <td class="td-sheets detail" data-label="SHEETS">
-            ${Number(order.bw || 0) + Number(order.colour || 0)}
-          </td>
-
-          <td class="detail" data-label="MODE">
-            ${modePills(order)}
-          </td>
-
-          <td class="td-paid detail" data-label="PAID">
-            ${clock(order.paidAt)}
-          </td>
-
-          <td class="td-amount detail" data-label="AMOUNT">
-            ₹${Number(order.amount || 0)}
-          </td>
-
-          <td class="td-status">
-            <span class="status-pill ${
-              ready ? 'ready' : printing ? 'printing' : 'waiting'
-            }">
-              ${ready ? 'Ready' : printing ? 'Printing' : 'Waiting'}
-            </span>
-          </td>
-
-         <td class="td-action detail">
-  <button class="act-btn" type="button"
-    data-act="files" data-token="${esc(order.token)}">
-    Open File
-  </button>
-  <button class="act-btn" type="button" data-act="remove" data-token="${esc(order.token)}">Remove</button>
-${
-  ready
-    ? `<button class="act-btn ready" data-act="picked-up"
-         data-token="${esc(order.token)}">Picked Up</button>`
-    : `<button class="act-btn" data-act="ready"
-         data-token="${esc(order.token)}">Mark as Ready</button>`
-}
- 
-</td>
-
-          <td class="td-toggle">
-            <button class="expand-btn" type="button"
-              data-act="toggle" data-token="${esc(order.token)}"
-              aria-expanded="${expanded}"
-              aria-label="Show order details">
-              ${chevron}
-            </button>
-          </td>
-        </tr>`;
+  function renderRecent() {
+    const box = $('recentBox');
+    box.hidden = recent.length === 0;
+    if (!recent.length) { $('recentGrid').innerHTML = ''; return; }
+    $('recentHint').textContent = `You can undo a mistake for ${bufferMin} minutes. After that the order and its files are deleted.`;
+    $('recentGrid').innerHTML = recent.map(o => {
+      const gone = Math.max(0, bufferMin - minutesSince(o.pickedUpAt));
+      return `<div class="recent-card">
+        <div><strong>${esc(o.token)}</strong> · ${esc(o.student)}
+          <small>Picked up ${minutesSince(o.pickedUpAt)} min ago · files deleted in ${gone} min</small></div>
+        <button class="act-btn" type="button" data-act="undo" data-token="${esc(o.token)}">Undo</button></div>`;
     }).join('');
   }
 
-  function renderShop() {
-    renderDate();
-    renderShopState();
-    renderStats();
-    renderQueue();
+  // ---------------------------------------------------------------- actions (the screen updates first, the server follows)
+  function setStatusLocal(token, status) {
+    const o = orders.find(x => x.token === token);
+    if (!o) return;
+    if (status === 'picked_up') {
+      orders = orders.filter(x => x !== o);
+      recent = [{ ...o, status: 'picked_up', pickedUpAt: Date.now() + skew }, ...recent];
+    } else {
+      o.status = status;
+    }
   }
 
-  queueBody.addEventListener('click', event => {
+  async function changeStatus(token, status, button) {
+    if (button) button.disabled = true;
+    setStatusLocal(token, status);
+    lastSig = '';
+    renderAll();
+    try {
+      await api('/api/orders/' + encodeURIComponent(token) + '/status', { method: 'PATCH', body: JSON.stringify({ status }) });
+    } catch (err) {
+      if (err.message !== 'BADPIN') alert('Could not update the order: ' + err.message);
+    }
+    lastSig = '';
+    refresh();
+  }
+
+  async function undo(token, button) {
+    button.disabled = true;
+    try {
+      await api('/api/orders/' + encodeURIComponent(token) + '/status', { method: 'PATCH', body: JSON.stringify({ status: 'ready' }) });
+    } catch (err) {
+      alert(err.status === 404 ? 'This order has already been cleared.' : 'Could not undo: ' + err.message);
+    }
+    lastSig = '';
+    refresh();
+  }
+
+  async function fetchFile(token, idx) {
+    const pin = await getPin();
+    const res = await fetch(`/api/orders/${encodeURIComponent(token)}/files/${idx}`, { headers: { 'X-Shop-Pin': pin } });
+    if (!res.ok) throw new Error(res.status === 410 ? 'These files were deleted after pick-up.' : 'Could not get the file.');
+    return res.blob();
+  }
+  function saveBlob(blob, name) {
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = name;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 15000);
+  }
+  async function downloadOrder(token, button) {
+    const o = orders.find(x => x.token === token);
+    if (!o) return;
+    button.disabled = true;
+    try {
+      for (let i = 0; i < o.summary.files.length; i++) {
+        saveBlob(await fetchFile(token, i), o.summary.files[i].name);
+        await sleep(500);
+      }
+    } catch (err) {
+      alert(err.message);
+    }
+    button.disabled = false;
+  }
+
+  $('queueBody').addEventListener('click', event => {
     const button = event.target.closest('button[data-act]');
     if (!button) return;
-
     const token = button.dataset.token;
-
-    if (button.dataset.act === 'toggle') {
-      const row = button.closest('tr');
-      const expanded = row.classList.toggle('open');
-
-      button.setAttribute('aria-expanded', expanded);
-
-      if (expanded) openTokens.add(token);
-      else openTokens.delete(token);
-
-      return;
+    switch (button.dataset.act) {
+      case 'toggle':
+        if (openTokens.has(token)) openTokens.delete(token); else openTokens.add(token);
+        renderQueue();
+        break;
+      case 'open': location.href = 'request.html?token=' + encodeURIComponent(token); break;
+      case 'download': downloadOrder(token, button); break;
+      case 'ready': changeStatus(token, 'ready', button); break;
+      case 'picked-up': changeStatus(token, 'picked_up', button); break;
     }
+  });
+  $('recentGrid').addEventListener('click', event => {
+    const button = event.target.closest('button[data-act="undo"]');
+    if (button) undo(button.dataset.token, button);
+  });
 
-    const order = orders.find(item => item.token === token);
-    if (!order) return;
-
-    if (button.dataset.act === 'ready' || button.dataset.act === 'picked-up') {
-      const status = button.dataset.act === 'ready' ? 'ready' : 'picked_up';
-      button.disabled = true;
-      api('/api/orders/' + encodeURIComponent(token) + '/status', {
-        method: 'PATCH', body: JSON.stringify({ status })
-      }).then(() => {
-        openTokens.delete(token);
-        return refresh();
-      }).catch(() => { button.disabled = false; alert('Could not update the order. Please try again.'); });
-      return;
-    }
-
-    if (button.dataset.act === 'remove') {
-      if (!confirm('Remove order ' + token + ' and delete its files? This cannot be undone.')) return;
-      button.disabled = true;
-      api('/api/orders/' + encodeURIComponent(token), { method: 'DELETE' })
-        .then(() => { openTokens.delete(token); return refresh(); })
-        .catch(() => { button.disabled = false; alert('Could not remove the order. Please try again.'); });
-      return;
-    }
-
-    // Open the print request details page.
-    if (button.dataset.act === 'files') {
-      window.location.href = 'request.html?token=' + encodeURIComponent(token);
+  $('pauseBtn').addEventListener('click', async () => {
+    const next = !shopOpen;
+    shopOpen = next;
+    renderHeaderState();
+    try {
+      await api('/api/shop-status', { method: 'PUT', body: JSON.stringify({ open: next }) });
+    } catch (err) {
+      shopOpen = !next;
+      renderHeaderState();
     }
   });
 
-  function openFiles(order) {
-    document.getElementById('filesTitle').textContent =
-      `Files for ${order.token}`;
+  // ---------------------------------------------------------------- menu and views
+  const app = $('shopApp');
+  const SIDE_KEY = 'printeaseSideCollapsed';
+  const saved = localStorage.getItem(SIDE_KEY);
+  app.classList.toggle('collapsed', saved === null ? window.innerWidth < 1280 : saved === '1');
+  $('menuBtn').addEventListener('click', () => {
+    const collapsed = app.classList.toggle('collapsed');
+    try { localStorage.setItem(SIDE_KEY, collapsed ? '1' : '0'); } catch (e) {}
+  });
 
-    document.getElementById('filesSub').textContent =
-      studentName(order.student);
+  function showView(name) {
+    view = name;
+    $('queueView').hidden = name !== 'queue';
+    $('analyticsView').hidden = name !== 'analytics';
+    $('viewTitle').textContent = name === 'queue' ? 'Live queue' : 'Analytics';
+    document.querySelectorAll('.shop-nav-item').forEach(b => b.classList.toggle('active', b.dataset.view === name));
+    history.replaceState(null, '', '#' + name);
+    if (name === 'queue') refresh(); else loadStats();
+  }
+  document.querySelectorAll('.shop-nav-item').forEach(b => b.addEventListener('click', () => showView(b.dataset.view)));
 
-    const list = document.getElementById('filesList');
-    list.innerHTML = '';
-
-    const files = order.files?.length
-      ? order.files
-      : ['No file information available for this demo order.'];
-
-    files.forEach(file => {
-      const li = document.createElement('li');
-      li.textContent = file;
-      list.appendChild(li);
-    });
-
-    filesModal.showModal();
+  // ---------------------------------------------------------------- analytics
+  async function loadStats() {
+    try {
+      renderAnalytics(await api('/api/stats?range=' + range));
+    } catch (err) {
+      if (err.message !== 'BADPIN') $('chartSum').textContent = 'Could not load the numbers. Retrying…';
+    }
   }
 
-  document.getElementById('filesClose').addEventListener(
-    'click', () => filesModal.close()
-  );
+  function renderAnalytics(d) {
+    $('anSales').textContent = inr(d.totals.sales);
+    $('anOrders').textContent = d.totals.orders;
+    $('anSheets').textContent = d.totals.bw + d.totals.colour;
+    $('anSheetsSub').innerHTML = `${d.totals.bw} B&amp;W | <b>${d.totals.colour} colour</b>`;
+    $('anChange').innerHTML = d.change === null ? 'all time'
+      : `<span class="${d.change >= 0 ? 'up' : 'down'}">${d.change >= 0 ? '▲' : '▼'} ${Math.abs(d.change)}%</span> this period vs the one before`;
+    const label = { week: 'last 7 days', month: 'last 30 days', year: 'last 12 months' }[d.range];
+    $('chartSum').innerHTML = `Revenue (${label}): <b>${inr(d.periodRevenue)}</b> · Orders: <b>${d.periodOrders}</b>` + (d.peak ? ` · Busiest: <b>${esc(d.peak)}</b>` : '');
+    const chart = $('chart');
+    const maxRev = Math.max(...d.revenue, 1), maxOrd = Math.max(...d.orders, 1);
+    if (!d.periodOrders) { chart.innerHTML = '<div class="chart-empty">No orders in this period yet.</div>'; return; }
+    const every = d.labels.length > 14 ? 3 : 1;
+    chart.innerHTML = d.labels.map((l, i) => {
+      const peak = d.peak === l && d.revenue[i] > 0;
+      return `<div class="col${peak ? ' peak' : ''}" title="${esc(l)}: ${inr(d.revenue[i])}, ${d.orders[i]} order(s)">
+        ${peak ? '<span class="peak-tag">PEAK</span>' : ''}
+        <div class="bars"><div class="bar rev" style="height:${d.revenue[i] / maxRev * 100}%"></div><div class="bar ord" style="height:${d.orders[i] / maxOrd * 100}%"></div></div>
+        <span class="xl">${i % every === 0 ? esc(l) : ''}</span></div>`;
+    }).join('');
+  }
 
-  document.getElementById('pauseBtn').addEventListener('click', async () => {
-    try {
-      const result = await api('/api/shop-status', { method: 'PUT', body: JSON.stringify({ open: !shopOpen }) });
-      shopOpen = result.open;
-      renderShopState();
-    } catch (err) {
-      alert('Could not change the shop status. Please try again.');
-    }
+  $('rangeTabs').addEventListener('click', e => {
+    const b = e.target.closest('button[data-range]');
+    if (!b) return;
+    range = b.dataset.range;
+    document.querySelectorAll('#rangeTabs button').forEach(x => x.classList.toggle('active', x === b));
+    loadStats();
   });
 
-  document.getElementById('analyticsBtn').addEventListener('click', () => {
-    alert('Analytics — coming soon.');
-  });
-
-  createNavigation();
-  renderShop();
-  refresh();
-
-  // check the server for new orders every few seconds
-  setInterval(() => { if (!document.hidden) refresh(); }, 4000);
+  // ---------------------------------------------------------------- start
+  renderDate();
   setInterval(renderDate, 30000);
+  setInterval(() => { if (!document.hidden && view === 'queue') refresh(); }, 4000);
+  setInterval(() => { if (!document.hidden && view === 'analytics') loadStats(); }, 20000);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) (view === 'queue' ? refresh() : loadStats()); });
+  showView(location.hash === '#analytics' ? 'analytics' : 'queue');
 })();
-

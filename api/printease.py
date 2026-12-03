@@ -9,10 +9,13 @@ Environment variables (Vercel -> Settings -> Environment Variables, or the local
 """
 import base64
 import hashlib
+import threading
 import hmac
 import json
 import os
+import re
 import time
+from contextlib import contextmanager
 import unicodedata
 from typing import Optional
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
@@ -31,7 +34,9 @@ BW_PRICE, COLOUR_PRICE, A3_EXTRA = 1, 5, 2
 MAX_FILE_BYTES = 100 * 1024 * 1024
 CHUNK = 3 * 1024 * 1024          # the browser sends files in pieces of exactly this size
 CHUNK_LIMIT = 4 * 1024 * 1024    # Vercel rejects request bodies over 4.5 MB
-STATUSES = {"waiting", "printing", "ready", "picked_up"}
+STATUSES = {"ready", "picked_up"}   # the only statuses the shopkeeper can set (waiting/printing are automatic)
+PICKUP_BUFFER_MIN = 30        # picked-up orders (and their files) stay this long so a mis-click can be undone
+TZ = "Asia/Kolkata"
 
 # allowed file types: extension -> (kind, mime type, accepted first bytes)
 FILE_TYPES = {
@@ -45,6 +50,7 @@ FILE_TYPES = {
 }
 
 SCHEMA = """
+SELECT pg_advisory_xact_lock(727001);
 CREATE TABLE IF NOT EXISTS pe_orders (
     id         SERIAL PRIMARY KEY,
     request_id TEXT UNIQUE NOT NULL,
@@ -75,6 +81,23 @@ CREATE TABLE IF NOT EXISTS pe_file_chunks (
     PRIMARY KEY (file_id, n)
 );
 CREATE TABLE IF NOT EXISTS pe_settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+ALTER TABLE pe_orders ADD COLUMN IF NOT EXISTS picked_up_at TIMESTAMPTZ;
+-- anonymous numbers for the Analytics page; kept after an order (and its files) is deleted
+CREATE TABLE IF NOT EXISTS pe_stats (
+    token   TEXT PRIMARY KEY,
+    paid_at TIMESTAMPTZ NOT NULL,
+    bw      INTEGER NOT NULL,
+    colour  INTEGER NOT NULL,
+    a3      INTEGER NOT NULL,
+    amount  INTEGER NOT NULL,
+    files   INTEGER NOT NULL
+);
+INSERT INTO pe_stats (token, paid_at, bw, colour, a3, amount, files)
+    SELECT o.token, o.paid_at, o.bw, o.colour, o.a3, o.amount,
+           (SELECT count(*) FROM pe_order_files f WHERE f.order_id = o.id)
+    FROM pe_orders o WHERE o.status <> 'uploading' AND o.token IS NOT NULL
+    ON CONFLICT (token) DO NOTHING;
+ALTER TABLE pe_stats ENABLE ROW LEVEL SECURITY;
 -- Supabase exposes public tables through its API; with security on and no policies,
 -- only this backend (which connects directly) can read them.
 ALTER TABLE pe_orders ENABLE ROW LEVEL SECURITY;
@@ -97,15 +120,62 @@ def database_url():
     return urlunsplit(parts._replace(query=urlencode(query)))
 
 
-def db():
+def _connect():
     global _ready
     # prepare_threshold=None: poolers in "transaction" mode cannot keep prepared statements
-    conn = psycopg.connect(database_url(), row_factory=dict_row, prepare_threshold=None)
+    conn = psycopg.connect(database_url(), row_factory=dict_row, prepare_threshold=None, connect_timeout=10)
     if not _ready:
         conn.execute(SCHEMA)
         conn.commit()
         _ready = True
     return conn
+
+
+_pool = []
+_pool_lock = threading.Lock()
+
+
+@contextmanager
+def db():
+    """Borrow a database connection. Connections are kept between requests, because opening a
+    new one to Supabase costs several network round trips (this is what made the shop screen slow)."""
+    conn = None
+    while True:
+        with _pool_lock:
+            candidate = _pool.pop() if _pool else None
+        if candidate is None:
+            break
+        try:
+            candidate.execute("SELECT 1")
+            candidate.rollback()
+            conn = candidate
+            break
+        except psycopg.Error:  # the connection went stale while the server slept
+            try:
+                candidate.close()
+            except Exception:
+                pass
+    if conn is None:
+        conn = _connect()
+    try:
+        yield conn
+        conn.commit()
+    except BaseException:
+        try:
+            conn.rollback()
+        except Exception:
+            pass
+        raise
+    finally:
+        with _pool_lock:
+            keep = not conn.closed and len(_pool) < 4
+            if keep:
+                _pool.append(conn)
+        if not keep:
+            try:
+                conn.close()
+            except Exception:
+                pass
 
 
 # ---------------------------------------------------------------- encryption
@@ -248,13 +318,97 @@ def price(details):
     return bw, colour, a3, bw * BW_PRICE + colour * COLOUR_PRICE + a3 * A3_EXTRA
 
 
-def order_json(o):
+def _ranges(nums):
+    """[1, 2, 3, 7] -> '1-3, 7'"""
+    nums = sorted(nums)
+    out, i = [], 0
+    while i < len(nums):
+        j = i
+        while j + 1 < len(nums) and nums[j + 1] == nums[j] + 1:
+            j += 1
+        out.append(str(nums[i]) if i == j else f"{nums[i]}-{nums[j]}")
+        i = j + 1
+    return ", ".join(out)
+
+
+def _sheet_pages(label):
+    m = re.match(r"p\. (\d+)(?:-(\d+))?$", label or "")
+    if not m:
+        return []
+    return list(range(int(m[1]), int(m[2] or m[1]) + 1))
+
+
+def doc_summary(d):
+    """Plain-language description of one file for the shopkeeper."""
+    sheets = d.get("sheets", [])
+    if d["type"] == "photo":
+        colour = "Colour" if sheets and sheets[0]["mode"] == "colour" else "B&W"
+        layout = d["layout"]
+        what = "1 photo on the sheet" if layout == 1 else f"{layout} copies of the photo on one sheet"
+        return {"colour": colour, "pages": what, "sheets": len(sheets)}
+    printed, colour = set(), set()
+    for sh in sheets:
+        for p in _sheet_pages(sh["pages"]):
+            printed.add(p)
+            if sh["mode"] == "colour":
+                colour.add(p)
+    bw = printed - colour
+    if not colour:
+        text = "All B&W"
+    elif not bw:
+        text = "All colour"
+    elif len(colour) <= len(bw):
+        text = f"Colour: p. {_ranges(colour)}, rest B&W"
+    else:
+        text = f"B&W: p. {_ranges(bw)}, rest colour"
+    all_pages = set(range(1, d["pages"] + 1))
+    pages = "All pages" if printed == all_pages or not printed else f"Pages {_ranges(printed)} only"
+    return {"colour": text, "pages": pages, "sheets": len(sheets)}
+
+
+def order_summary(details):
+    files = []
+    for d in details:
+        f = doc_summary(d)
+        f.update(name=d["name"], copies=d["copies"], paper=d["paper"].upper(), sides=d["sides"],
+                 layout=d["layout"], type=d["type"])
+        files.append(f)
+    if not files:
+        return {"files": [], "line": ""}
+    sheets = sum(f["sheets"] for f in files)
+    papers = sorted({f["paper"] for f in files})
+    sides = {f["sides"] for f in files if f["type"] == "pdf"}
+    copies = {f["copies"] for f in files}
+    def col(f):  # colour text, with the page range first when only part of the file is printed
+        return f["colour"] if f["type"] == "photo" or f["pages"] == "All pages" else f"{f['pages']}, {f['colour']}"
+    colours = {col(f) for f in files}
+    bits = [files[0]["name"] + (f" +{len(files) - 1} more" if len(files) > 1 else ""),
+            f"{sheets} sheet{'s' if sheets != 1 else ''}"]
+    if len(colours) == 1:
+        bits.append(colours.pop())
+    elif len(files) == 1:
+        bits.append(col(files[0]))
+    else:
+        bits.append("; ".join(f"{f['name'].rsplit('.', 1)[0]}: {col(f)}" for f in files))
+    bits.append(" + ".join(papers))
+    if sides:
+        bits.append("Both sides" if sides == {"double"} else "One side" if sides == {"single"} else "Mixed sides")
+    if copies != {1}:
+        bits.append("×" + str(copies.pop()) + " copies" if len(copies) == 1 else "different copies")
+    return {"files": files, "line": " · ".join(bits)}
+
+
+def ms(ts):
+    return int(ts.timestamp() * 1000) if ts else None
+
+
+def order_json(o, full=False):
     try:
         name = decrypt_text(o["name"])
         details = json.loads(decrypt_text(o["details"]))
     except (InvalidTag, ValueError):
         name, details = "(unreadable: encryption key changed)", []
-    return {
+    out = {
         "token": o["token"],
         "student": name,
         "bw": o["bw"],
@@ -262,10 +416,14 @@ def order_json(o):
         "a3": o["a3"],
         "amount": o["amount"],
         "status": o["status"],
-        "paidAt": int(o["paid_at"].timestamp() * 1000),
-        "files": [d["name"] for d in details],
-        "details": details,
+        "paidAt": ms(o["paid_at"]),
+        "pickedUpAt": ms(o.get("picked_up_at")),
+        "summary": order_summary(details),
     }
+    if full:
+        out["details"] = details
+        out["files"] = [d["name"] for d in details]
+    return out
 
 
 def keep_one_printing(conn):
@@ -363,22 +521,54 @@ def complete_order(token: str):
             if missing:
                 raise HTTPException(409, "Some files are not fully uploaded")
             conn.execute("UPDATE pe_orders SET status = 'waiting', paid_at = now() WHERE id = %s", (o["id"],))
+            conn.execute(
+                """INSERT INTO pe_stats (token, paid_at, bw, colour, a3, amount, files)
+                   SELECT token, paid_at, bw, colour, a3, amount,
+                          (SELECT count(*) FROM pe_order_files f WHERE f.order_id = pe_orders.id)
+                   FROM pe_orders WHERE id = %s ON CONFLICT (token) DO NOTHING""",
+                (o["id"],),
+            )
             keep_one_printing(conn)
     return {"token": token}
 
 
 # ----------------------------------------------------------- shopkeeper side
+_last_cleanup = 0.0
+CLEANUP_EVERY = int(os.environ.get("CLEANUP_EVERY", "30"))   # seconds between clean-ups
+
+
+def cleanup(conn, force=False):
+    """Removes finished work. Runs at most every 30 seconds (the shop screen triggers it)."""
+    global _last_cleanup
+    if not force and time.time() - _last_cleanup < CLEANUP_EVERY:
+        return
+    _last_cleanup = time.time()
+    # picked-up orders: after the undo window the order, its files and its name are deleted
+    conn.execute(
+        "DELETE FROM pe_orders WHERE status = 'picked_up' AND picked_up_at < now() - make_interval(mins => %s)",
+        (PICKUP_BUFFER_MIN,),
+    )
+    # orders whose upload never finished
+    conn.execute("DELETE FROM pe_orders WHERE status = 'uploading' AND paid_at < now() - interval '1 hour'")
+
+
 @app.get("/api/orders")
 def list_orders(x_shop_pin: Optional[str] = Header(None)):
     require_pin(x_shop_pin)
     with db() as conn:
-        # orders whose upload never finished are removed after an hour, so they don't fill the database
-        conn.execute("DELETE FROM pe_orders WHERE status = 'uploading' AND paid_at < now() - interval '1 hour'")
+        cleanup(conn)
         rows = conn.execute(
-            "SELECT * FROM pe_orders WHERE status NOT IN ('uploading', 'picked_up') ORDER BY id"
+            "SELECT * FROM pe_orders WHERE status IN ('waiting', 'printing', 'ready', 'picked_up') ORDER BY id"
         ).fetchall()
         is_open = shop_is_open(conn)
-    return {"orders": [order_json(r) for r in rows], "open": is_open}
+    orders = [order_json(r) for r in rows]
+    return {
+        "orders": [o for o in orders if o["status"] != "picked_up"],
+        "recent": [o for o in reversed(orders) if o["status"] == "picked_up"],
+        "open": is_open,
+        "bufferMinutes": PICKUP_BUFFER_MIN,
+        "serverTime": int(time.time() * 1000),
+    }
 
 
 @app.get("/api/orders/{token}")
@@ -388,7 +578,7 @@ def get_order(token: str, x_shop_pin: Optional[str] = Header(None)):
         o = conn.execute("SELECT * FROM pe_orders WHERE token = %s AND status <> 'uploading'", (token,)).fetchone()
     if not o:
         raise HTTPException(404, "Order not found")
-    return order_json(o)
+    return order_json(o, full=True)
 
 
 class StatusChange(BaseModel):
@@ -397,23 +587,28 @@ class StatusChange(BaseModel):
 
 @app.patch("/api/orders/{token}/status")
 def change_status(token: str, body: StatusChange, x_shop_pin: Optional[str] = Header(None)):
+    """ready: from waiting/printing (or undo a pick-up).  picked_up: only from ready.
+    Repeating the same change (a double click) does nothing."""
     require_pin(x_shop_pin)
     if body.status not in STATUSES:
         raise HTTPException(422, "Bad status")
+    allowed = ("waiting", "printing", "picked_up") if body.status == "ready" else ("ready",)
     with db() as conn:
         o = conn.execute(
-            "UPDATE pe_orders SET status = %s WHERE token = %s AND status <> 'uploading' RETURNING id",
-            (body.status, token),
+            """UPDATE pe_orders SET status = %s,
+                      picked_up_at = CASE WHEN %s = 'picked_up' THEN now() ELSE NULL END
+               WHERE token = %s AND status = ANY(%s) RETURNING id""",
+            (body.status, body.status, token, list(allowed)),
         ).fetchone()
         if not o:
-            raise HTTPException(404, "Order not found")
-        if body.status == "picked_up":  # free the database space
-            conn.execute(
-                "DELETE FROM pe_file_chunks WHERE file_id IN (SELECT id FROM pe_order_files WHERE order_id = %s)",
-                (o["id"],),
-            )
+            cur = conn.execute("SELECT status FROM pe_orders WHERE token = %s AND status <> 'uploading'", (token,)).fetchone()
+            if not cur:
+                raise HTTPException(404, "Order not found (it may have been cleared after pick-up)")
+            if cur["status"] == body.status:
+                return {"ok": True, "status": cur["status"]}
+            raise HTTPException(409, "Mark the order as Ready first")
         keep_one_printing(conn)
-    return {"ok": True}
+    return {"ok": True, "status": body.status}
 
 
 @app.delete("/api/orders/{token}")
@@ -471,3 +666,78 @@ def download_file(token: str, idx: int, x_shop_pin: Optional[str] = Header(None)
         media_type=mime,
         headers={"Content-Disposition": f'{inline}; filename="{safe}"', "X-Content-Type-Options": "nosniff"},
     )
+
+
+# ------------------------------------------------------------ student tracking
+@app.get("/api/track/{token}")
+def track(token: str):
+    """Public, so it only reveals what the student's token already tells them: no name, no files."""
+    if not re.fullmatch(r"PE-\d{3,7}", token):
+        raise HTTPException(404, "Order not found")
+    with db() as conn:
+        o = conn.execute(
+            """SELECT o.token, o.status, o.bw + o.colour AS sheets, o.amount, o.paid_at, o.picked_up_at,
+                 (SELECT count(*) FROM pe_orders p WHERE p.status IN ('waiting', 'printing') AND p.id < o.id) AS ahead,
+                 (SELECT coalesce(sum(p.bw + p.colour), 0) FROM pe_orders p
+                    WHERE p.status IN ('waiting', 'printing') AND p.id < o.id) AS sheets_ahead
+               FROM pe_orders o WHERE o.token = %s AND o.status <> 'uploading'""",
+            (token,),
+        ).fetchone()
+        is_open = shop_is_open(conn)
+    if not o:
+        raise HTTPException(404, "Order not found")
+    return {
+        "token": o["token"], "status": o["status"], "sheets": o["sheets"], "amount": o["amount"],
+        "paidAt": ms(o["paid_at"]), "ahead": int(o["ahead"]), "sheetsAhead": int(o["sheets_ahead"]),
+        "shopOpen": is_open,
+    }
+
+
+# ------------------------------------------------------------------ analytics
+@app.get("/api/stats")
+def stats(period: str = Query("week", alias="range"), x_shop_pin: Optional[str] = Header(None)):
+    require_pin(x_shop_pin)
+    range_ = period
+    if range_ not in ("week", "month", "year"):
+        raise HTTPException(422, "range must be week, month or year")
+    now_ist = f"(now() AT TIME ZONE '{TZ}')"
+    with db() as conn:
+        if range_ == "year":
+            rows = conn.execute(
+                f"""SELECT d::date AS bucket, coalesce(sum(s.amount), 0)::int AS revenue, count(s.token)::int AS orders
+                    FROM generate_series(date_trunc('month', {now_ist}) - interval '11 months',
+                                         date_trunc('month', {now_ist}), interval '1 month') d
+                    LEFT JOIN pe_stats s ON date_trunc('month', s.paid_at AT TIME ZONE '{TZ}') = d
+                    GROUP BY d ORDER BY d"""
+            ).fetchall()
+            prev = conn.execute(
+                "SELECT coalesce(sum(amount), 0)::int AS v FROM pe_stats WHERE paid_at >= now() - interval '24 months' AND paid_at < now() - interval '12 months'"
+            ).fetchone()["v"]
+        else:
+            days = 7 if range_ == "week" else 30
+            rows = conn.execute(
+                f"""SELECT d::date AS bucket, coalesce(sum(s.amount), 0)::int AS revenue, count(s.token)::int AS orders
+                    FROM generate_series({now_ist}::date - {days - 1}, {now_ist}::date, interval '1 day') d
+                    LEFT JOIN pe_stats s ON (s.paid_at AT TIME ZONE '{TZ}')::date = d::date
+                    GROUP BY d ORDER BY d"""
+            ).fetchall()
+            prev = conn.execute(
+                f"SELECT coalesce(sum(amount), 0)::int AS v FROM pe_stats WHERE (paid_at AT TIME ZONE '{TZ}')::date >= {now_ist}::date - {2 * days - 1} AND (paid_at AT TIME ZONE '{TZ}')::date < {now_ist}::date - {days - 1}"
+            ).fetchone()["v"]
+        totals = conn.execute(
+            """SELECT coalesce(sum(amount), 0)::int AS sales, count(*)::int AS orders,
+                      coalesce(sum(bw), 0)::int AS bw, coalesce(sum(colour), 0)::int AS colour FROM pe_stats"""
+        ).fetchone()
+    if range_ == "week":
+        labels = [r["bucket"].strftime("%a %d") for r in rows]
+    elif range_ == "month":
+        labels = [str(r["bucket"].day) for r in rows]
+    else:
+        labels = [r["bucket"].strftime("%b") for r in rows]
+    revenue = [r["revenue"] for r in rows]
+    orders = [r["orders"] for r in rows]
+    peak = labels[revenue.index(max(revenue))] if any(revenue) else None
+    total = sum(revenue)
+    change = round((total - prev) * 100 / prev) if prev else None
+    return {"range": range_, "labels": labels, "revenue": revenue, "orders": orders, "periodRevenue": total,
+            "periodOrders": sum(orders), "peak": peak, "change": change, "totals": totals}

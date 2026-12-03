@@ -25,6 +25,11 @@
           </div>
         </header>
 
+        <div class="resume-banner" id="resumeBanner" hidden>
+          <span id="resumeText">You have an unfinished order.</span>
+          <button type="button" class="apply-range-btn" id="resumeBtn">Continue</button>
+          <button type="button" class="ctrl-btn" id="discardBtn">Discard</button>
+        </div>
         <div class="welcome-main">
         <div class="hero">
           <span class="eyebrow"><span class="dot-mark" aria-hidden="true"></span>Intelligent Zero-Wait Print Network</span>
@@ -52,6 +57,23 @@
     </div>
   </div>
 
+  <!-- ================= STUDENT APP SHELL (sidebar + pages) ================= -->
+  <div class="app-shell" id="appShell" hidden>
+    <aside class="stu-side">
+      <a class="brand nav-link" href="#welcome" data-target="welcome"><span class="dot" aria-hidden="true"></span>PRINT<span class="ease">EASE</span></a>
+      <nav class="stu-nav" aria-label="Student sections">
+        <a class="stu-nav-item nav-link" id="navPlace" href="#upload" data-target="upload">
+          <span class="nav-ico" aria-hidden="true">🖨️</span><span>Place order</span>
+        </a>
+        <a class="stu-nav-item nav-link" id="navTrack" href="#track" data-target="track">
+          <span class="nav-ico" aria-hidden="true">📍</span><span>Track order</span>
+          <span class="nav-badge" id="trackBadge" hidden></span>
+        </a>
+      </nav>
+      <a class="back-link nav-link stu-back" href="#welcome" data-target="welcome">← Back to Welcome</a>
+    </aside>
+    <main class="stu-main">
+
   <!-- ================= UPLOAD ================= -->
   <div class="view" id="view-upload" hidden>
     <div class="upload-page">
@@ -61,6 +83,7 @@
       </header>
 
       <div class="upload-error" id="uploadError" role="alert" hidden></div>
+      <div class="saved-note" id="savedNote" hidden>✔ Your files and settings are saved in this browser, so a refresh will not lose them. <button type="button" id="clearDraftBtn">Clear everything</button></div>
       <div class="dropzone" id="dropzone">
         <div class="cloud-icon" aria-hidden="true">⬆️</div>
         <h2>Drop document files &amp; photo assets here</h2>
@@ -147,11 +170,11 @@
       <div class="panel">
         <div class="two-col">
           <div id="sidesBlock">
-            <div class="param-label">SIDES</div>
-            <div class="param-title">Printing Flow</div>
+            <div class="param-label">PRINT SIDES</div>
+            <div class="param-title">Print on</div>
             <div class="option-row">
-              <div class="option-card" id="singleSideCard" data-sides="single"><span class="ocl">◧ Single</span></div>
-              <div class="option-card selected violet" id="doubleSideCard" data-sides="double"><span class="ocl">◨ Double</span></div>
+              <div class="option-card" id="singleSideCard" data-sides="single"><span class="ocl">◧ One side only</span></div>
+              <div class="option-card selected violet" id="doubleSideCard" data-sides="double"><span class="ocl">◨ Both sides (front &amp; back)</span></div>
             </div>
           </div>
           <div>
@@ -237,6 +260,8 @@
       <p class="page-sub">Check your order and pay.</p>
 
       <form class="pay-card" id="payForm">
+       <div class="pay-cols">
+        <div class="pay-col">
         <div class="token-banner" id="tokenBanner" hidden>Your latest token: <strong id="latestToken"></strong></div>
 
         <div class="pay-label">ORDER SUMMARY</div>
@@ -247,23 +272,71 @@
         <div class="pay-label">PRICE BREAKDOWN</div>
         <div id="priceRows"></div>
         <div class="total-box"><span>Total Payable</span><strong id="payTotal">₹0</strong></div>
+        </div>
 
-        <div class="pay-label">YOUR DETAILS</div>
+        <div class="pay-col">
+        <div class="pay-label first">YOUR DETAILS</div>
         <label class="field-label" for="customerName">Your name *</label>
         <input class="name-input" id="customerName" type="text" maxlength="40" autocomplete="name" placeholder="Enter your name" required />
         <div class="field-error" id="nameError" role="alert" hidden>Use only letters, numbers, spaces and . ' - _ (up to 40 characters).</div>
         <div class="field-help">The shop uses this to identify your order.</div>
 
         <div class="pay-label">PAYMENT (DEMO MODE)</div>
-        <div class="demo-option"><span class="radio-dot" aria-hidden="true"></span><span><strong>Demo UPI payment</strong><small>No real money will be charged.</small></span></div>
+        <div class="demo-option"><span class="radio-dot" aria-hidden="true"></span><span><strong>UPI QR payment</strong><small>You will see a QR code. No real money will be charged.</small></span></div>
 
         <div class="queue-note">🕒 Your order joins the shop queue only after payment is confirmed.</div>
 
         <button class="paynow-btn" id="payNowBtn" type="submit" disabled>🔒 Pay ₹0</button>
         <button class="continue-btn another-btn" id="anotherBtn" type="button" hidden>Place another order</button>
+        <button class="continue-btn another-btn" id="goTrackBtn" type="button" hidden>Track this order →</button>
+        </div>
+       </div>
       </form>
     </div>
   </div>
+
+      <!-- ================= TRACK ORDER ================= -->
+      <div class="view" id="view-track" hidden>
+        <div class="track-page">
+          <header class="topbar"><span></span><a class="back-link nav-link" href="#upload" data-target="upload">← Place a new order</a></header>
+          <h1 class="page-title">Track your order</h1>
+          <p class="page-sub">See where your order is in the shop queue. This page updates by itself.</p>
+
+          <div class="track-tabs" id="trackTabs"></div>
+          <form class="track-lookup" id="trackForm">
+            <input class="name-input" id="trackInput" maxlength="12" placeholder="Enter a token, e.g. PE-012" autocomplete="off" />
+            <button class="apply-range-btn" type="submit">Track</button>
+          </form>
+          <div class="track-card" id="trackCard"></div>
+        </div>
+      </div>
+
+    </main>
+  </div>
+
+  <!-- fake UPI scanner (demo): shows a QR, "processes" for a moment, then confirms -->
+  <dialog class="modal qr-modal" id="qrModal" aria-labelledby="qrTitle">
+    <div id="qrStageScan">
+      <h2 id="qrTitle">Scan to pay</h2>
+      <div class="qr-amount" id="qrAmount">₹0</div>
+      <div class="qr-box" id="qrBox" aria-label="Demo QR code"></div>
+      <p class="qr-note">Demo payment: no real money is charged.<br><span class="qr-upi">printease@demo</span></p>
+      <div class="modal-actions">
+        <button type="button" class="primary" id="qrScanBtn">I have scanned — pay now</button>
+        <button type="button" id="qrCancelBtn">Cancel</button>
+      </div>
+    </div>
+    <div id="qrStageProcess" hidden>
+      <div class="spinner" aria-hidden="true"></div>
+      <h2>Processing payment…</h2>
+      <p>Please do not close this window.</p>
+    </div>
+    <div id="qrStageDone" hidden>
+      <svg class="tick" viewBox="0 0 52 52" aria-hidden="true"><circle cx="26" cy="26" r="24" fill="none" stroke="#35d08a" stroke-width="3"/><path d="M14 27l8 8 16-17" fill="none" stroke="#35d08a" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      <h2>Payment successful</h2>
+      <p id="qrDoneText"></p>
+    </div>
+  </dialog>
 
   <dialog class="modal" id="payModal" aria-labelledby="modalTitle">
     <div class="modal-icon" id="modalIcon" aria-hidden="true"></div>

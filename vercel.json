@@ -1,4 +1,5 @@
 {
   "rewrites": [{ "source": "/api/(.*)", "destination": "/api/printease" }],
-  "functions": { "api/printease.py": { "maxDuration": 60 } }
+  "functions": { "api/printease.py": { "maxDuration": 60 } },
+  "regions": ["fra1"]
 }

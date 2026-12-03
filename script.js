@@ -1,16 +1,28 @@
+/* autosave state (declared first because the upload code uses it while the page loads) */
+let draftReady = false;     // set when the saved draft has been loaded (saving earlier would overwrite it)
+let draftCfg = null;
+let filesTimer = null, configTimer = null;
+
 /* ---------- view router (keeps all state in memory, no page reloads) ---------- */
 
-const views = ['welcome', 'upload', 'config', 'pay'];
+const views = ['welcome', 'upload', 'config', 'pay', 'track'];
+let currentView = 'welcome';
 
 function showView(name) {
   if (!views.includes(name)) name = 'welcome';
+  currentView = name;
 
   views.forEach(v => {
     document.getElementById('view-' + v).hidden = (v !== name);
   });
+  // every page except Welcome lives inside the shell with the Place order / Track order sidebar
+  document.getElementById('appShell').hidden = (name === 'welcome');
+  document.getElementById('navPlace').classList.toggle('active', name !== 'track');
+  document.getElementById('navTrack').classList.toggle('active', name === 'track');
 
   history.replaceState(null, '', '#' + name);
   window.scrollTo(0, 0);
+  onViewShown(name);
 }
 
 document.addEventListener('click', e => {
@@ -28,10 +40,6 @@ document.getElementById('shopkeeperLink').addEventListener('click', e => {
   window.location.href = 'shop.html';
 });
 
-// After a refresh the files are gone, so the pay screen cannot be restored
-const firstView = (location.hash || '#welcome').slice(1);
-
-showView(firstView === 'pay' ? 'upload' : firstView);
 
 
 /* ---------- UPLOAD VIEW LOGIC ---------- */
@@ -126,6 +134,7 @@ function renderPdfs() {
   });
   pdfCount.textContent = `${pdfFiles.length} file${pdfFiles.length === 1 ? '' : 's'} ready`;
   updateContinue();
+  saveFilesSoon();
 }
 
 function renderPhotos() {
@@ -146,6 +155,7 @@ function renderPhotos() {
   });
   photoCount.textContent = `${photoFiles.length} image${photoFiles.length === 1 ? '' : 's'} attached`;
   updateContinue();
+  saveFilesSoon();
 }
 
 function updateContinue() {
@@ -309,8 +319,8 @@ function renderDocTabs() {
     const tab = document.createElement('button');
     tab.className = 'doc-tab' + (idx === activeSourceIndex ? ' active' : '');
     tab.innerHTML = src.type === 'pdf'
-      ? `<div class="fname">${src.name}</div><div class="fsub">${src.pages} Page${src.pages === 1 ? '' : 's'}</div>`
-      : `<div class="fname">${src.name}</div><div class="fsub">Image</div>`;
+      ? `<div class="fname">${esc(src.name)}</div><div class="fsub">${src.pages} Page${src.pages === 1 ? '' : 's'}</div>`
+      : `<div class="fname">${esc(src.name)}</div><div class="fsub">Image</div>`;
     tab.addEventListener('click', () => { activeSourceIndex = idx; renderDocTabs(); });
     docTabs.appendChild(tab);
   });
@@ -339,11 +349,11 @@ function renderSheets() {
     const row = document.createElement('div');
     row.className = 'sheet-row';
     row.innerHTML = `
-      <input type="checkbox" ${s.checked ? 'checked' : ''} aria-label="Include ${s.name}" />
+      <input type="checkbox" ${s.checked ? 'checked' : ''} aria-label="Include ${esc(s.name)}" />
       <span class="sheet-num">${idx + 1}</span>
       <span class="sheet-meta">
-        <div class="sname">${s.name}</div>
-        <div class="ssub">${s.doc} (${s.pages})</div>
+        <div class="sname">${esc(s.name)}</div>
+        <div class="ssub">${esc(s.doc)} (${esc(s.pages)})</div>
       </span>
       <span class="mode-toggle">
         <button class="bw ${s.mode === 'bw' ? 'on' : ''}" type="button">B&amp;W</button>
@@ -411,6 +421,7 @@ function showActiveSettings() {
 function plural(n, word) { return `${n} ${n === 1 ? word : (word === 'copy' ? 'copies' : word + 's')}`; }
 
 function updateSummary() {
+  saveConfigSoon();
   const t = orderTotals();
   const activeEnabled = sheets.filter(s => s.checked).length;
 
@@ -564,7 +575,7 @@ function renderPay() {
     meta.append(
       settingBox('PAPER', src.settings.paper.toUpperCase()),
       src.type === 'pdf'
-        ? settingBox('SIDES', src.settings.sides === 'double' ? 'Double-sided' : 'Single-sided')
+        ? settingBox('PRINT ON', src.settings.sides === 'double' ? 'Both sides' : 'One side only')
         : settingBox('LAYOUT', `${plural(src.settings.layout, 'photo')} per sheet`),
       copiesBox(src)
     );
@@ -593,6 +604,7 @@ function renderPay() {
 function nameIsValid(name) { return /^[\p{L}\p{M}\p{N} _.'-]{1,40}$/u.test(name); }
 
 function updatePayButton() {
+  saveConfigSoon();
   const name = nameInput.value.trim();
   const bad = name !== '' && !nameIsValid(name);
   document.getElementById('nameError').hidden = !bad;
@@ -620,16 +632,52 @@ function openModal({ icon, title, text, token, buttons }) {
   if (!payModal.open) payModal.showModal();
 }
 
-function askPaymentResult() {
-  openModal({
-    icon: '💳', title: 'Demo payment',
-    text: `Amount: ₹${orderTotals().total}. No real money will be charged. Choose a result to test.`,
-    buttons: [
-      { label: 'Simulate success', action: paymentSuccess },
-      { label: 'Simulate failure', action: paymentFailure },
-    ],
-  });
+/* ---------- fake UPI scanner (demo only) ---------- */
+const qrModal = document.getElementById('qrModal');
+let qrScanning = false;
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+// a QR-looking picture made from the order id, so it looks different for every order (it is NOT a real QR code)
+function fakeQrSvg(seedText) {
+  let h = 2166136261;
+  for (const ch of seedText) h = Math.imul(h ^ ch.charCodeAt(0), 16777619) >>> 0;
+  const rand = () => { h = Math.imul(h ^ (h >>> 15), 2246822507) >>> 0; h = (h + 0x6d2b79f5) >>> 0; return (h >>> 8) / 16777216; };
+  const N = 25;
+  const inFinder = (x, y) => (x < 8 && y < 8) || (x > N - 9 && y < 8) || (x < 8 && y > N - 9);
+  let rects = '';
+  for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
+    if (!inFinder(x, y) && rand() > 0.52) rects += `<rect x="${x + 2}" y="${y + 2}" width="1" height="1"/>`;
+  }
+  const finder = (x, y) => `<rect x="${x + 2}" y="${y + 2}" width="7" height="7"/><rect x="${x + 3}" y="${y + 3}" width="5" height="5" fill="#fff"/><rect x="${x + 4}" y="${y + 4}" width="3" height="3"/>`;
+  return `<svg viewBox="0 0 ${N + 4} ${N + 4}" shape-rendering="crispEdges" xmlns="http://www.w3.org/2000/svg"><rect width="${N + 4}" height="${N + 4}" fill="#fff"/><g fill="#111">${rects}${finder(0, 0)}${finder(N - 7, 0)}${finder(0, N - 7)}</g></svg>`;
 }
+
+function qrStage(name) {
+  ['Scan', 'Process', 'Done'].forEach(n => { document.getElementById('qrStage' + n).hidden = (n !== name); });
+}
+
+function askPayment() {
+  const total = orderTotals().total;
+  document.getElementById('qrAmount').textContent = `₹${total}`;
+  document.getElementById('qrBox').innerHTML = fakeQrSvg(`${requestId}-${total}`);
+  qrStage('Scan');
+  qrModal.showModal();
+}
+
+document.getElementById('qrCancelBtn').addEventListener('click', () => qrModal.close());
+qrModal.addEventListener('cancel', e => { if (qrScanning) e.preventDefault(); });
+document.getElementById('qrScanBtn').addEventListener('click', async () => {
+  if (qrScanning) return;
+  qrScanning = true;
+  qrStage('Process');
+  await sleep(1400);                       // "processing"
+  document.getElementById('qrDoneText').textContent = `₹${orderTotals().total} paid`;
+  qrStage('Done');
+  await sleep(1100);
+  qrScanning = false;
+  qrModal.close();
+  paymentSuccess();
+});
 
 /* ---------- send the paid order to the server ---------- */
 const CHUNK = 3 * 1024 * 1024;           // files are sent in 3 MB pieces (server limit is 4.5 MB)
@@ -699,28 +747,25 @@ async function paymentSuccess() {
   orderPaid = true;
   successOpen = true;
   remember('printeaseToken', token);
+  saveToken(token);
+  trackToken = token;
+  clearDraft();
   showToken(token);
 
   // lock the paid order
   nameInput.disabled = true;
   document.getElementById('payBack').hidden = true;
   document.getElementById('anotherBtn').hidden = false;
+  document.getElementById('goTrackBtn').hidden = false;
   renderPay();
+  pollTick(true);
 
   openModal({
     icon: '✅', title: 'Payment successful', token,
-    text: `Thank you, ${nameInput.value.trim()}. Show this token at the counter.`,
-    buttons: [{ label: 'Done', action: () => { successOpen = false; payModal.close(); } }],
-  });
-}
-
-function paymentFailure() {
-  openModal({
-    icon: '❌', title: 'Payment failed',
-    text: 'Your order has not been placed. Your details are still here.',
+    text: `Thank you, ${nameInput.value.trim()}. Your order is in the queue. You can follow it in "Track order".`,
     buttons: [
-      { label: 'Try again', action: askPaymentResult },
-      { label: 'Cancel', action: () => payModal.close() },
+      { label: 'Track my order', action: () => { successOpen = false; payModal.close(); showView('track'); } },
+      { label: 'Done', action: () => { successOpen = false; payModal.close(); } },
     ],
   });
 }
@@ -744,9 +789,10 @@ document.getElementById('payForm').addEventListener('submit', async e => {
     return;
   }
   remember('printeaseName', nameInput.value.trim());
-  askPaymentResult();
+  askPayment();
 });
 nameInput.addEventListener('input', updatePayButton);
+document.getElementById('goTrackBtn').addEventListener('click', () => showView('track'));
 document.getElementById('anotherBtn').addEventListener('click', () => {
   history.replaceState(null, '', '#upload');
   location.reload();   // starts a fresh order; name and token stay saved
@@ -755,4 +801,285 @@ document.getElementById('anotherBtn').addEventListener('click', () => {
 nameInput.value = recall('printeaseName');
 showToken(recall('printeaseToken'));
 
+/* ================= AUTOSAVE: files and settings are kept in the browser (IndexedDB) ================= */
+// localStorage is too small for 100 MB files, so IndexedDB is used. It survives refreshes and closing the tab.
+const BASE_TITLE = document.title;
+
+function openDraftDb() {
+  return new Promise((resolve, reject) => {
+    const req = indexedDB.open('printease-draft', 1);
+    req.onupgradeneeded = () => req.result.createObjectStore('kv');
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+  });
+}
+async function idbRun(mode, work) {
+  try {
+    const db = await openDraftDb();
+    return await new Promise((resolve, reject) => {
+      const tx = db.transaction('kv', mode);
+      let result;
+      work(tx.objectStore('kv'), v => { result = v; });
+      tx.oncomplete = () => { db.close(); resolve(result); };
+      tx.onerror = tx.onabort = () => { db.close(); reject(tx.error); };
+    });
+  } catch (e) { return undefined; }     // private mode / blocked storage: autosave is simply off
+}
+const idbGet = key => idbRun('readonly', (st, out) => { const r = st.get(key); r.onsuccess = () => out(r.result); });
+const idbSet = async (key, value) => (await idbRun('readwrite', (st, out) => { st.put(value, key); out(true); })) === true;
+const idbClear = () => idbRun('readwrite', st => { st.clear(); });
+
+const fileId = f => `${f.name}|${f.size}|${f.lastModified}`;
+
+function saveFilesSoon() {
+  if (!draftReady || orderPaid) return;
+  clearTimeout(filesTimer);
+  filesTimer = setTimeout(async () => {
+    if (!pdfFiles.length && !photoFiles.length) { await idbClear(); updateSavedNote(); return; }
+    const ok = await idbSet('files', { pdfs: pdfFiles, photos: photoFiles, savedAt: Date.now() });
+    if (!ok) showUploadError(['Could not keep a copy of your files in this browser (storage is full or blocked). Keep this page open until you pay.']);
+    updateSavedNote();
+  }, 400);
+}
+
+function collectConfig() {
+  const docs = {};
+  docSources.forEach(src => {
+    docs[fileId(src.file)] = { settings: src.settings, sheets: src.sheets.map(x => ({ checked: x.checked, mode: x.mode })) };
+  });
+  return { view: currentView, active: activeSourceIndex, name: nameInput.value, docs, savedAt: Date.now() };
+}
+function saveConfigSoon() {
+  if (!draftReady || orderPaid) return;
+  clearTimeout(configTimer);
+  configTimer = setTimeout(() => { if (pdfFiles.length + photoFiles.length) idbSet('config', collectConfig()); }, 500);
+}
+
+function updateSavedNote() {
+  document.getElementById('savedNote').hidden = !(pdfFiles.length + photoFiles.length) || orderPaid;
+}
+
+// forget the saved draft (and, if asked, also what is on the screen)
+function clearDraft(wipeScreen) {
+  clearTimeout(filesTimer); clearTimeout(configTimer);
+  idbClear();
+  if (wipeScreen) {
+    pdfFiles = []; photoFiles = []; docSources = []; sheets = []; activeSourceIndex = 0;
+    renderPdfs(); renderPhotos(); renderDocTabs();
+    document.getElementById('resumeBanner').hidden = true;
+    showUploadError([]);
+  }
+  updateSavedNote();
+}
+
+// bring the saved choices back onto the freshly rebuilt documents
+async function resumeDraft(view) {
+  await buildDocSources();
+  if (draftCfg) {
+    docSources.forEach(src => {
+      const saved = draftCfg.docs && draftCfg.docs[fileId(src.file)];
+      if (!saved) return;
+      src.settings = { ...src.settings, ...saved.settings };
+      src.sheets = sheetsForSource(src);
+      if (saved.sheets && saved.sheets.length === src.sheets.length) {
+        src.sheets.forEach((x, i) => { x.checked = saved.sheets[i].checked; x.mode = saved.sheets[i].mode; });
+      }
+    });
+    activeSourceIndex = Math.min(draftCfg.active || 0, Math.max(docSources.length - 1, 0));
+    if (draftCfg.name && !nameInput.value) nameInput.value = draftCfg.name;
+  }
+  document.getElementById('resumeBanner').hidden = true;
+  if (view === 'config' || view === 'pay') {
+    renderDocTabs();
+    if (view === 'pay') {
+      if (orderTotals().count === 0) { showView('config'); return; }
+      renderPay();
+    }
+    showView(view);
+  } else {
+    showView('upload');
+  }
+}
+
+async function restoreDraft(firstView) {
+  const [files, cfg] = await Promise.all([idbGet('files'), idbGet('config')]);
+  const usable = files && Date.now() - (files.savedAt || 0) < 7 * 86400000 && ((files.pdfs || []).length + (files.photos || []).length) > 0;
+  if (usable) {
+    pdfFiles = files.pdfs || [];
+    photoFiles = files.photos || [];
+    renderPdfs(); renderPhotos();
+    draftCfg = cfg || null;
+    if (draftCfg && (firstView === 'config' || firstView === 'pay')) {
+      await resumeDraft(firstView);        // the student refreshed on this page: put them straight back
+    } else if (firstView === 'welcome') {
+      const n = pdfFiles.length + photoFiles.length;
+      document.getElementById('resumeText').textContent = `You have an unfinished order (${n} file${n === 1 ? '' : 's'}).`;
+      document.getElementById('resumeBanner').hidden = false;
+    }
+  } else if (files) {
+    await idbClear();
+  }
+  draftReady = true;
+  updateSavedNote();
+}
+
+document.getElementById('resumeBtn').addEventListener('click', () => {
+  const view = draftCfg && draftCfg.view;
+  resumeDraft(['config', 'pay'].includes(view) ? view : 'upload');
+});
+document.getElementById('discardBtn').addEventListener('click', () => clearDraft(true));
+document.getElementById('clearDraftBtn').addEventListener('click', () => {
+  if (confirm('Remove all uploaded files and settings?')) clearDraft(true);
+});
+
+/* ================= TRACK ORDER ================= */
+const TOKENS_KEY = 'printeaseOrders';
+function savedTokens() {
+  try { return JSON.parse(recall(TOKENS_KEY) || '[]').filter(t => /^PE-\d{3,7}$/.test(t)); } catch (e) { return []; }
+}
+function saveToken(token) {
+  remember(TOKENS_KEY, JSON.stringify([token, ...savedTokens().filter(t => t !== token)].slice(0, 6)));
+}
+if (!savedTokens().length && /^PE-\d{3,7}$/.test(recall('printeaseToken'))) saveToken(recall('printeaseToken'));
+
+let trackToken = '';
+const lastStatus = {};
+const trackCard = document.getElementById('trackCard');
+
+function el(tag, className, text) {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  if (text !== undefined) node.textContent = text;
+  return node;
+}
+
+async function fetchTrack(token) {
+  const res = await fetch('/api/track/' + encodeURIComponent(token), { cache: 'no-store' });
+  if (res.status === 404) return { gone: true };
+  if (!res.ok) throw new Error('Server error ' + res.status);
+  return res.json();
+}
+
+function renderTrackTabs() {
+  const box = document.getElementById('trackTabs');
+  box.innerHTML = '';
+  savedTokens().forEach(t => {
+    const b = el('button', 'track-chip' + (t === trackToken ? ' active' : ''), t);
+    b.type = 'button';
+    b.addEventListener('click', () => { trackToken = t; refreshTrackNow(); });
+    box.appendChild(b);
+  });
+}
+
+function renderTrack(token, d) {
+  trackCard.innerHTML = '';
+  if (!token) {
+    trackCard.append(el('div', 'track-empty', 'No order to show yet. Place an order, or type a token above.'));
+    return;
+  }
+  if (d.gone) {
+    trackCard.append(el('div', 'track-empty', `${token} was not found. It may have been collected already, or the token is wrong.`));
+    return;
+  }
+  const st = d.status;
+  const hero = el('div', 'track-hero ' + st);
+  hero.append(el('div', 'track-token', token));
+  let headline, sub;
+  if (st === 'waiting') {
+    headline = `You are #${d.ahead + 1} in the queue`;
+    sub = d.ahead === 0 ? 'You are next!' : `${d.ahead} order${d.ahead === 1 ? '' : 's'} ahead of you (${d.sheetsAhead} sheet${d.sheetsAhead === 1 ? '' : 's'} to print first).`;
+  } else if (st === 'printing') {
+    headline = 'Your order is being printed now';
+    sub = 'It will be ready soon. This page changes to "Ready for pickup" by itself.';
+  } else if (st === 'ready') {
+    headline = 'Ready for pickup!';
+    sub = `Go to the counter and show token ${token}.`;
+  } else {
+    headline = 'Collected. Thank you for using PrintEase!';
+    sub = 'This order is complete.';
+  }
+  hero.append(el('div', 'track-headline', headline), el('div', 'track-sub', sub));
+  trackCard.appendChild(hero);
+
+  const steps = [
+    { label: 'Payment confirmed', note: `₹${d.amount} paid`, done: true },
+    { label: 'In the queue', note: 'Waiting for your turn', done: st !== 'waiting', current: st === 'waiting' },
+    { label: 'Printing', note: `${d.sheets} sheet${d.sheets === 1 ? '' : 's'}`, done: st === 'ready' || st === 'picked_up', current: st === 'printing' },
+    { label: 'Ready for pickup', note: 'Collect from the counter', done: st === 'picked_up', current: st === 'ready' },
+  ];
+  const list = el('ol', 'track-steps');
+  steps.forEach(s => {
+    const li = el('li', s.done ? 'done' : s.current ? 'current' : '');
+    li.append(el('span', 'step-dot', s.done ? '✓' : ''), el('span', 'step-text'));
+    li.querySelector('.step-text').append(el('strong', '', s.label), el('small', '', s.note));
+    list.appendChild(li);
+  });
+  trackCard.appendChild(list);
+  trackCard.appendChild(el('div', 'track-updated', 'Updated ' + new Date().toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit', second: '2-digit' })));
+}
+
+function updateBadge(d) {
+  const badge = document.getElementById('trackBadge');
+  let text = '', cls = '';
+  if (d && !d.gone) {
+    if (d.status === 'ready') { text = 'Ready!'; cls = 'ready'; }
+    else if (d.status === 'printing') { text = 'Printing'; }
+    else if (d.status === 'waiting') { text = `#${d.ahead + 1}`; }
+  }
+  badge.hidden = !text;
+  badge.textContent = text;
+  badge.className = 'nav-badge ' + cls;
+  document.title = cls === 'ready' ? '✅ Order ready – PrintEase' : BASE_TITLE;
+}
+
+async function pollTick(force) {
+  if (document.hidden && !force) return;
+  const token = currentView === 'track' ? trackToken : savedTokens()[0];
+  if (!token) return;
+  try {
+    const d = await fetchTrack(token);
+    lastStatus[token] = d.gone ? 'gone' : d.status;
+    if (token === savedTokens()[0]) updateBadge(d);
+    if (currentView === 'track' && token === trackToken) renderTrack(token, d);
+  } catch (e) { /* offline: try again on the next tick */ }
+}
+
+function refreshTrackNow() {
+  renderTrackTabs();
+  trackCard.innerHTML = '';
+  if (trackToken) trackCard.append(el('div', 'track-empty', 'Checking…'));
+  else renderTrack('', null);
+  pollTick(true);
+}
+
+document.getElementById('trackForm').addEventListener('submit', e => {
+  e.preventDefault();
+  let v = document.getElementById('trackInput').value.trim().toUpperCase();
+  if (/^\d{1,7}$/.test(v)) v = 'PE-' + v.padStart(3, '0');
+  if (!/^PE-\d{3,7}$/.test(v)) { renderTrack(v, { gone: true }); return; }
+  saveToken(v);
+  trackToken = v;
+  document.getElementById('trackInput').value = '';
+  refreshTrackNow();
+});
+
+setInterval(pollTick, 5000);
+
+function onViewShown(name) {
+  saveConfigSoon();
+  updateSavedNote();
+  if (name === 'track') {
+    if (!trackToken) trackToken = savedTokens()[0] || '';
+    refreshTrackNow();
+  }
+}
+
+/* ---------- start ---------- */
+const firstView = (location.hash || '#welcome').slice(1);
+// until the saved draft is loaded, a refresh on the settings/pay pages shows the upload page
+showView(firstView === 'pay' || firstView === 'config' ? 'upload' : firstView);
+restoreDraft(firstView);
+pollTick(true);
+
 updateAll();
+

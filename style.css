@@ -434,3 +434,26 @@ p.page-sub { color: var(--text-faint); font-size: 0.85rem; margin: 0 0 24px; max
 .step-text strong { display: block; font-size: 0.92rem; }
 .step-text small { color: var(--text-faint); font-size: 0.78rem; }
 .track-updated { color: var(--text-faint); font-size: 0.72rem; margin-top: 4px; }
+/* ===== Welcome page: fonts and card colours ===== */
+body { font-family: "DM Sans", "Segoe UI", system-ui, -apple-system, Roboto, sans-serif; }
+h1, h2, h3, .brand, .page-title { font-family: "Bricolage Grotesque", "DM Sans", "Segoe UI", sans-serif; }
+
+#view-welcome header.topbar { justify-content: center; }
+
+h1.welcome { font-size: clamp(2.6rem, 9vw, 4.6rem); letter-spacing: -0.02em; line-height: 1.02; font-weight: 800; }
+h1.welcome .grad { background: linear-gradient(90deg, #c084fc, #fb923c); -webkit-background-clip: text; background-clip: text; color: transparent; }
+
+.cards { max-width: 820px; gap: 20px; }
+.cards .card { position: relative; overflow: hidden; gap: 20px; padding: 28px 26px 26px 32px; border-radius: 20px; border-width: 1.5px; }
+.cards .card::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 7px; }
+.cards .card h3 { font-size: 1.4rem; line-height: 1.2; }
+.cards .card-icon { width: 54px; height: 54px; border-radius: 14px; font-size: 1.6rem; }
+
+.card-student { background: linear-gradient(160deg, rgba(139,79,224,0.40), rgba(139,79,224,0.08)); border-color: rgba(168,85,247,0.85); box-shadow: 0 12px 40px rgba(139,79,224,0.30); }
+.card-student::before { background: #a855f7; }
+
+.card-shop { background: linear-gradient(160deg, rgba(232,116,44,0.34), rgba(232,116,44,0.07)); border-color: rgba(251,146,60,0.85); box-shadow: 0 12px 40px rgba(232,116,44,0.24); }
+.card-shop::before { background: #fb923c; }
+
+.card-icon.orange { background: rgba(232,116,44,0.25); }
+.orange-cta { background: linear-gradient(135deg, #ea580c, #f59e0b); }

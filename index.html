@@ -5,9 +5,9 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
 <title>PrintEase — Intelligent Zero-Wait Print Network</title>
 <link rel="stylesheet" href="style.css">
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Playfair+Display:wght@800;900&display=swap" rel="stylesheet">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Playfair+Display:wght@800;900&display=swap" rel="stylesheet">
 </head>
 <body>
 
@@ -52,17 +52,22 @@
   <!-- ================= STUDENT APP SHELL (sidebar + pages) ================= -->
   <div class="app-shell" id="appShell" hidden>
     <aside class="stu-side">
-      <a class="brand nav-link" href="#welcome" data-target="welcome"><span class="dot" aria-hidden="true"></span>PRINT<span class="ease">EASE</span></a>
+      <button class="stu-menu" type="button" id="stuMenuBtn" aria-label="Open or close the menu" title="Open / close menu">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/></svg>
+        <span class="lbl">PrintEase</span>
+      </button>
       <nav class="stu-nav" aria-label="Student sections">
         <a class="stu-nav-item nav-link" id="navPlace" href="#upload" data-target="upload">
-          <span class="nav-ico" aria-hidden="true">🖨️</span><span>Place order</span>
+          <span class="nav-ico" aria-hidden="true">🖨️</span><span class="lbl">Place order</span>
         </a>
         <a class="stu-nav-item nav-link" id="navTrack" href="#track" data-target="track">
-          <span class="nav-ico" aria-hidden="true">📍</span><span>Track order</span>
+          <span class="nav-ico" aria-hidden="true">📍</span><span class="lbl">Track order</span>
           <span class="nav-badge" id="trackBadge" hidden></span>
         </a>
+        <a class="stu-nav-item nav-link stu-back" href="#welcome" data-target="welcome">
+          <span class="nav-ico" aria-hidden="true">🏠</span><span class="lbl">Welcome</span>
+        </a>
       </nav>
-      <a class="back-link nav-link stu-back" href="#welcome" data-target="welcome">← Back to Welcome</a>
     </aside>
     <main class="stu-main">
 
@@ -290,7 +295,7 @@
       <!-- ================= TRACK ORDER ================= -->
       <div class="view" id="view-track" hidden>
         <div class="track-page">
-          <header class="topbar"><span></span><a class="back-link nav-link" href="#upload" data-target="upload">← Place a new order</a></header>
+          <header class="topbar"><div class="brand"><span class="dot" aria-hidden="true"></span>PRINT<span class="ease">EASE</span></div><a class="back-link nav-link" href="#upload" data-target="upload">← Place a new order</a></header>
           <h1 class="page-title">Track your order</h1>
           <p class="page-sub">See where your order is in the shop queue. This page updates by itself.</p>
 

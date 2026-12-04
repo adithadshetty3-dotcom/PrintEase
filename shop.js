@@ -161,13 +161,13 @@
       seen.add(o.token);
       const t = esc(o.token);
       return `<tr class="row row-${o.status}${isNew ? ' new' : ''}" data-token="${t}">
-        <td>${i + 1}</td>
+        <td class="c-num">${i + 1}</td>
         <td class="c-token"><span class="token">${t}</span><small>${clock(o.paidAt)}</small></td>
         <td class="c-name" title="${esc(o.student)}">${esc(o.student)}</td>
-        <td><div class="sum-line" title="${esc(o.summary.line)}">${esc(o.summary.line)}</div></td>
-        <td>${o.bw + o.colour}</td>
+        <td class="c-sum"><div class="sum-line" title="${esc(o.summary.line)}">${esc(o.summary.line)}</div></td>
+        <td class="c-sheets">${o.bw + o.colour}</td>
         <td class="c-amount">${inr(o.amount)}</td>
-        <td><span class="status ${o.status}">${STATUS_LABEL[o.status] || o.status}</span></td>
+        <td class="c-status"><span class="status ${o.status}">${STATUS_LABEL[o.status] || o.status}</span></td>
         <td class="c-act">
           <button class="act-btn" type="button" data-act="open" data-token="${t}">Open File</button>
           <button class="act-btn icon" type="button" data-act="download" data-token="${t}" title="Download the file(s)" aria-label="Download files of ${t}">⬇</button>
@@ -176,7 +176,7 @@
             : `<button class="act-btn primary" type="button" data-act="ready" data-token="${t}">Mark as Ready</button>`}
           <button class="act-btn${ready ? ' pickup' : ''}" type="button" data-act="picked-up" data-token="${t}" ${ready ? '' : 'disabled'}>Picked Up</button>
         </td>
-        <td><button class="expand-btn" type="button" data-act="toggle" data-token="${t}" aria-expanded="${open}" aria-label="Show details of ${t}">${CHEVRON}</button></td>
+        <td class="c-tog"><button class="expand-btn" type="button" data-act="toggle" data-token="${t}" aria-expanded="${open}" aria-label="Show details of ${t}">${CHEVRON}</button></td>
       </tr>${open ? detailRow(o) : ''}`;
     }).join('');
     firstLoad = false;

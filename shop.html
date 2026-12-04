@@ -22,9 +22,10 @@
   <div class="shop-app" id="shopApp">
     <!-- sidebar: opens and closes with the menu button -->
     <aside class="shop-side" id="shopSide">
-      <a class="brand" href="index.html" aria-label="PrintEase home">
-        <span class="dot" aria-hidden="true"></span><span class="lbl">PrintEase</span>
-      </a>
+      <button class="menu-btn" type="button" id="menuBtn" aria-label="Open or close the menu" title="Open / close menu">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/></svg>
+        <span class="lbl">PrintEase</span>
+      </button>
       <nav class="shop-nav" aria-label="Terminal sections">
         <button class="shop-nav-item active" type="button" data-view="queue" title="Live queue">
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 2 3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4z"/><path d="M3 6h18"/><path d="M16 10a4 4 0 0 1-8 0"/></svg>
@@ -40,9 +41,7 @@
 
     <div class="shop-body">
       <header class="shop-head">
-        <button class="icon-btn" type="button" id="menuBtn" aria-label="Open or close the menu" title="Open / close menu">
-          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/></svg>
-        </button>
+        <a class="head-logo" href="index.html" aria-label="PrintEase home" title="PrintEase home"><span class="dot" aria-hidden="true"></span></a>
         <div class="shop-head-left">
           <div class="shop-title-row">
             <h1 id="viewTitle">Live queue</h1>

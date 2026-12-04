@@ -10,6 +10,7 @@ let currentView = 'welcome';
 
 function showView(name) {
   if (!views.includes(name)) name = 'welcome';
+  const cameFromWelcome = currentView === 'welcome' && name !== 'welcome';
   currentView = name;
 
   views.forEach(v => {
@@ -23,7 +24,21 @@ function showView(name) {
   history.replaceState(null, '', '#' + name);
   window.scrollTo(0, 0);
   onViewShown(name);
+  if (cameFromWelcome) warnIfShopPaused();
 }
+
+// sidebar open / close (student pages)
+(function () {
+  const shell = document.getElementById('appShell');
+  const KEY = 'printeaseStuCollapsed';
+  let saved = null;
+  try { saved = localStorage.getItem(KEY); } catch (e) {}
+  shell.classList.toggle('collapsed', saved === null ? window.innerWidth < 1100 : saved === '1');
+  document.getElementById('stuMenuBtn').addEventListener('click', () => {
+    const c = shell.classList.toggle('collapsed');
+    try { localStorage.setItem(KEY, c ? '1' : '0'); } catch (e) {}
+  });
+})();
 
 document.addEventListener('click', e => {
   const link = e.target.closest('.nav-link');
@@ -785,7 +800,7 @@ document.getElementById('payForm').addEventListener('submit', async e => {
   let open = true;
   try { open = (await callApi('/api/shop-status')).open; } catch (err) {}
   if (!open) {
-    openModal({ icon: '⏸️', title: 'Shop is paused', text: 'The shop is not taking new orders right now. Please try again shortly.', buttons: [{ label: 'OK', action: () => payModal.close() }] });
+    openModal({ icon: '⏸️', title: 'Shop is paused', text: 'The shop is closed right now and is not taking new orders. Your files and settings are saved, so you can place the order once the shop opens.', buttons: [{ label: 'OK', action: () => payModal.close() }] });
     return;
   }
   remember('printeaseName', nameInput.value.trim());
@@ -1083,3 +1098,17 @@ pollTick(true);
 
 updateAll();
 
+
+
+/* ---------- shop closed notice (shown when the student first enters the order pages) ---------- */
+async function warnIfShopPaused() {
+  let open = true;
+  try { open = (await callApi('/api/shop-status')).open; } catch (err) { return; }
+  if (open || payModal.open) return;
+  openModal({
+    icon: '⏸️',
+    title: 'Shop is closed right now',
+    text: 'The shop is not taking orders at the moment. You can still upload and customise your files and keep them ready. Place the order once the shop opens.',
+    buttons: [{ label: 'OK, got it', action: () => payModal.close() }]
+  });
+}

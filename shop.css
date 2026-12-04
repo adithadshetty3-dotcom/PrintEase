@@ -79,13 +79,17 @@ button { font: inherit; color: inherit; }
 .queue-head h2 { font-size: 1.05rem; margin: 0 0 12px; display: flex; align-items: center; gap: 10px; }
 .feed-badge { font-size: 0.66rem; padding: 3px 9px; border-radius: 999px; background: rgba(168,85,247,0.2); border: 1px solid rgba(168,85,247,0.5); color: #d8b4fe; }
 .queue-box { background: var(--panel); border: 1px solid var(--border); border-radius: 14px; overflow-x: auto; }
-.queue-table { width: 100%; border-collapse: separate; border-spacing: 0 4px; table-layout: fixed; min-width: 1040px; }
+.queue-table { width: 100%; border-collapse: separate; border-spacing: 0 8px; table-layout: fixed; min-width: 1040px; }
 .w-num { width: 46px; } .w-token { width: 110px; } .w-name { width: 130px; } .w-sum { width: auto; }
 .w-sheets { width: 70px; } .w-amount { width: 78px; } .w-status { width: 112px; } .w-act { width: 352px; } .w-tog { width: 48px; }
 .queue-table th { text-align: left; font-size: 0.68rem; letter-spacing: 0.07em; color: var(--text-faint); font-weight: 700; padding: 13px 12px; }
 .queue-table td { padding: 0 12px; height: 76px; vertical-align: middle; font-size: 0.88rem; }
-.queue-table tr.row td:first-child { border-radius: 12px 0 0 12px; }
-.queue-table tr.row td:last-child { border-radius: 0 12px 12px 0; }
+/* every order is its own box (only the outside edge, no lines between the columns) */
+.queue-table tr.row { background: rgba(255,255,255,0.035); }
+.queue-table tr.row td { border-top: 1px solid rgba(255,255,255,0.14); border-bottom: 1px solid rgba(255,255,255,0.14); }
+.queue-table tr.row td:first-child { border-left: 1px solid rgba(255,255,255,0.14); border-radius: 12px 0 0 12px; }
+.queue-table tr.row td:last-child { border-right: 1px solid rgba(255,255,255,0.14); border-radius: 0 12px 12px 0; }
+.queue-table tr.row-ready td { border-color: rgba(53,208,138,0.45); }
 .queue-empty { text-align: center; color: var(--text-faint); height: 120px !important; }
 .token { display: inline-block; font-weight: 800; font-size: 0.8rem; padding: 4px 10px; border-radius: 8px; background: rgba(139,79,224,0.22); border: 1px solid rgba(168,85,247,0.5); }
 .c-token small { display: block; margin-top: 4px; font-size: 0.7rem; color: var(--text-faint); }
@@ -206,7 +210,8 @@ button { font: inherit; color: inherit; }
   .queue-table thead, .queue-table colgroup { display: none; }
   .queue-table tr.row { display: grid; grid-template-columns: auto auto 1fr auto auto; grid-template-areas: "num token . status tog" "name name name sheets amount" "sum sum sum sum sum" "act act act act act"; gap: 8px 10px; align-items: center; background: var(--panel); border: 1px solid var(--border); border-radius: 14px; padding: 12px; margin-bottom: 10px; }
   .queue-table tr.row.row-ready { background: linear-gradient(135deg, rgba(53,208,138,0.18), rgba(53,208,138,0.06)); border-color: rgba(53,208,138,0.35); }
-  .queue-table tr.row td, .queue-table tr.row.row-ready td { display: block; height: auto; padding: 0; background: none; border-radius: 0; min-width: 0; }
+  .queue-table tr.row td, .queue-table tr.row.row-ready td { display: block; height: auto; padding: 0; background: none; border: none; border-radius: 0; min-width: 0; }
+  .queue-table tr.row td:first-child, .queue-table tr.row td:last-child { border: none; border-radius: 0; }
   .c-num { grid-area: num; color: var(--text-faint); font-size: 0.8rem; }
   .c-num::before { content: "#"; }
   .c-token { grid-area: token; } .c-token small { display: inline; margin: 0 0 0 8px; }

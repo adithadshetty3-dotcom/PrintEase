@@ -33,7 +33,7 @@ function showView(name) {
   const KEY = 'printeaseStuCollapsed';
   let saved = null;
   try { saved = localStorage.getItem(KEY); } catch (e) {}
-  shell.classList.toggle('collapsed', saved === null ? window.innerWidth < 1100 : saved === '1');
+  shell.classList.toggle('collapsed', saved === null ? window.innerWidth < 1280 : saved === '1');
   document.getElementById('stuMenuBtn').addEventListener('click', () => {
     const c = shell.classList.toggle('collapsed');
     try { localStorage.setItem(KEY, c ? '1' : '0'); } catch (e) {}

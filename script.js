@@ -12,6 +12,7 @@ function showView(name) {
   if (!views.includes(name)) name = 'welcome';
   const cameFromWelcome = currentView === 'welcome' && name !== 'welcome';
   currentView = name;
+  document.documentElement.setAttribute('data-view', name);
 
   views.forEach(v => {
     document.getElementById('view-' + v).hidden = (v !== name);
@@ -1112,3 +1113,21 @@ async function warnIfShopPaused() {
     buttons: [{ label: 'OK, got it', action: () => payModal.close() }]
   });
 }
+
+
+/* ---------- light / dark switch (every page that shows the switch) ---------- */
+(function () {
+  const root = document.documentElement;
+  const buttons = document.querySelectorAll('.theme-toggle');
+  function paint() {
+    const light = root.getAttribute('data-theme') === 'light';
+    buttons.forEach(b => b.setAttribute('aria-checked', light ? 'true' : 'false'));
+  }
+  buttons.forEach(b => b.addEventListener('click', () => {
+    const light = root.getAttribute('data-theme') !== 'light';
+    if (light) root.setAttribute('data-theme', 'light'); else root.removeAttribute('data-theme');
+    try { localStorage.setItem('printeaseTheme', light ? 'light' : 'dark'); } catch (e) {}
+    paint();
+  }));
+  paint();
+})();

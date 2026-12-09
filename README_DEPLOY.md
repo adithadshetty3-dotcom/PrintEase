@@ -1,5 +1,20 @@
 # PrintEase: deploy (Vercel + Supabase) and run locally
 
+## Project structure
+```
+PrintEase/
+├── api/              backend (FastAPI)
+├── public/           everything the browser opens (Vercel serves this folder)
+│   ├── index.html  shop.html  request.html
+│   ├── css/          style.css  shop.css  request.css
+│   └── js/           script.js  shop.js  request.js  theme.js
+├── run_local.py      run the whole app on localhost
+├── vercel.json       Vercel settings
+├── requirements.txt
+├── .env.example      copy to .env and fill in
+└── README_DEPLOY.md
+```
+
 ## 1. Environment variables (Vercel -> Project -> Settings -> Environment Variables)
 | Name | What |
 |---|---|

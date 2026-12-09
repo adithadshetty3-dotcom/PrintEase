@@ -31,13 +31,14 @@ import uvicorn  # noqa: E402
 from fastapi.responses import FileResponse  # noqa: E402
 from printease import app  # noqa: E402
 
-# Only these files are served, so .env and the backend source can never be downloaded.
-PUBLIC = ["index.html", "style.css", "script.js", "shop.html", "shop.css", "shop.js",
-          "request.html", "request.css", "request.js", "theme.js"]
+# Everything the browser opens lives in the "public" folder. Only .html / .css / .js files from there are served,
+# so .env and the backend source can never be downloaded.
+PUBLIC_DIR = HERE / "public"
+PUBLIC = sorted(p.relative_to(PUBLIC_DIR).as_posix() for p in PUBLIC_DIR.rglob("*") if p.suffix in (".html", ".css", ".js"))
 
 
-def make_route(name):
-    return lambda: FileResponse(HERE / name, headers={"Cache-Control": "no-store"})
+def make_route(path):
+    return lambda: FileResponse(PUBLIC_DIR / path, headers={"Cache-Control": "no-store"})
 
 
 app.add_api_route("/", make_route("index.html"), methods=["GET"], include_in_schema=False)

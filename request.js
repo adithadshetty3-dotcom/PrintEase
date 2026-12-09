@@ -151,13 +151,19 @@
     $('reqNote').textContent = 'This order was picked up. Its files are removed shortly; you can undo from the queue page.';
   }
 
+  let loadedOnce = false;
   async function load() {
+    const grid = document.querySelector('.req-grid');
+    if (!loadedOnce) grid.classList.add('is-loading');
     try {
       renderOrder(await api('/api/orders/' + encodeURIComponent(token)));
+      loadedOnce = true;
     } catch (err) {
       if (err.message === 'PIN') return;
       $('reqSub').textContent = 'This order was not found. It may have been cleared after pick-up.';
       $('reqStatus').textContent = '—';
+    } finally {
+      grid.classList.remove('is-loading');
     }
   }
 

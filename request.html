@@ -4,11 +4,30 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>PrintEase | Print Request</title>
-  <link rel="stylesheet" href="shop.css">
-  <link rel="stylesheet" href="request.css">
+  <link rel="stylesheet" href="shop.css?v=20261209b">
+  <link rel="stylesheet" href="request.css?v=20261209b">
   <script>try{if(localStorage.getItem('printeaseTheme')==='light')document.documentElement.setAttribute('data-theme','light');}catch(e){}</script>
+  <style>
+    /* page loading spinner: shown until the page has finished loading */
+    #pageLoader { position: fixed; inset: 0; z-index: 99999; display: flex; align-items: center; justify-content: center; background: #08060f; transition: opacity 0.25s ease, visibility 0.25s ease; }
+    html[data-theme="light"] #pageLoader { background: linear-gradient(135deg, #e0d3ff 0%, #e3ecff 60%, #c6dcff 100%); }
+    #pageLoader.done { opacity: 0; visibility: hidden; pointer-events: none; }
+    #pageLoader .pl-spin { width: 46px; height: 46px; border-radius: 50%; border: 4px solid rgba(139,79,224,0.25); border-top-color: #a855f7; animation: plSpin 0.8s linear infinite; }
+    html[data-theme="light"] #pageLoader .pl-spin { border-color: rgba(124,77,255,0.22); border-top-color: #7c4dff; }
+    @keyframes plSpin { to { transform: rotate(360deg); } }
+  </style>
+  <noscript><style>#pageLoader { display: none; }</style></noscript>
 </head>
 <body>
+  <div id="pageLoader" role="status" aria-label="Loading"><div class="pl-spin"></div></div>
+  <script>
+    (function () {
+      var l = document.getElementById('pageLoader');
+      function hide() { if (!l) return; l.classList.add('done'); setTimeout(function () { if (l) { l.remove(); l = null; } }, 400); }
+      if (document.readyState === 'complete') hide();
+      else { window.addEventListener('load', hide); setTimeout(hide, 8000); }
+    })();
+  </script>
   <div class="req-app">
     <header class="req-head">
       <a class="icon-btn" href="shop.html" aria-label="Back to the live queue" title="Back to the live queue">
@@ -47,7 +66,7 @@
       </aside>
     </div>
   </div>
-  <script src="theme.js"></script>
-  <script src="request.js"></script>
+  <script src="theme.js?v=20261209b"></script>
+  <script src="request.js?v=20261209b"></script>
 </body>
 </html>

@@ -323,3 +323,29 @@ html[data-theme="light"] .pin-error { color: #b42318; }
   html[data-theme="light"] .queue-table tr.row.row-ready { background: linear-gradient(135deg, #e3f7ec, #f2fbf6); border-color: rgba(34,160,107,0.45); }
   html[data-theme="light"] .queue-table tr.row-detail { background: #f3f0ff; }
 }
+
+/* ---------- no text cursor on page text (inputs keep it) ---------- */
+body { -webkit-user-select: none; user-select: none; caret-color: transparent; cursor: default; }
+input, textarea, [contenteditable="true"] { -webkit-user-select: text; user-select: text; caret-color: auto; cursor: text; }
+input[type="checkbox"], input[type="radio"], input[type="range"], input[type="file"], input[type="button"], input[type="submit"], select { cursor: pointer; }
+
+/* ---------- loading spinner while data is still coming from the server ---------- */
+@keyframes peSpin { to { transform: rotate(360deg); } }
+.is-loading { position: relative; min-height: 180px; }
+.is-loading > * { visibility: hidden; }
+.is-loading::after { content: ""; position: absolute; top: 40%; left: 50%; width: 40px; height: 40px; margin: -20px 0 0 -20px; border-radius: 50%; border: 4px solid rgba(139,79,224,0.25); border-top-color: #a855f7; animation: peSpin 0.8s linear infinite; }
+html[data-theme="light"] .is-loading::after { border-color: rgba(124,77,255,0.22); border-top-color: #7c4dff; }
+.pe-spinner { width: 36px; height: 36px; margin: 32px auto; border-radius: 50%; border: 4px solid rgba(139,79,224,0.25); border-top-color: #a855f7; animation: peSpin 0.8s linear infinite; }
+html[data-theme="light"] .pe-spinner { border-color: rgba(124,77,255,0.22); border-top-color: #7c4dff; }
+
+/* ---------- header logo: same PRINT EASE mark as the student pages ---------- */
+.shop-head .brand { gap: 8px; font-weight: 700; font-size: 1rem; flex-shrink: 0; }
+.shop-head .brand .dot { width: 20px; height: 20px; }
+.shop-head .brand .dot::after { width: 7px; height: 7px; }
+.brand .ease { color: var(--violet-2); }
+html[data-theme="light"] .brand .ease { color: #7c4dff; }
+
+/* ---------- top bar = logo + actions only; the page title sits below it (like the student pages) ---------- */
+.shop-head { justify-content: space-between; }
+.shop-page-title { flex: none; min-width: 0; margin-bottom: 20px; }
+@media (max-width: 760px) { .shop-page-title { margin-bottom: 14px; } }

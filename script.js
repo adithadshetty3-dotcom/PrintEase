@@ -1063,7 +1063,7 @@ async function pollTick(force) {
 function refreshTrackNow() {
   renderTrackTabs();
   trackCard.innerHTML = '';
-  if (trackToken) trackCard.append(el('div', 'track-empty', 'Checking…'));
+  if (trackToken) { const sp = el('div', 'pe-spinner'); sp.setAttribute('role', 'status'); sp.setAttribute('aria-label', 'Loading'); trackCard.append(sp); }
   else renderTrack('', null);
   pollTick(true);
 }

@@ -21,6 +21,8 @@
   const openTokens = new Set();
   const seen = new Set();
   let firstLoad = true;
+  let queueLoaded = false;   // true after the queue has loaded once (the spinner shows only the first time)
+  let statsLoaded = false;   // same for the analytics screen
 
   // ---------------------------------------------------------------- PIN
   const waiters = [];
@@ -42,7 +44,7 @@
     sessionStorage.setItem(PIN_KEY, value);
     $('pinLock').hidden = true;
     waiters.splice(0).forEach(resolve => resolve(value));
-    if (view === 'queue') refresh(); else loadStats();
+    if (view === 'queue') refresh(); else loadStats(statsLoaded ? null : $('analyticsView'));
   });
 
   async function api(path, options = {}) {
@@ -68,16 +70,25 @@
 
   // ---------------------------------------------------------------- polling (only redraws when something changed)
   let polling = false;
-  async function refresh() {
-    if (polling || view !== 'queue') return;
+  let mutating = 0;    // clicks (Ready, Picked Up, Undo, Pause) still being saved on the server
+  let dataEpoch = 0;   // goes up on every click, so a list that was requested before the click can be recognised and thrown away
+  async function refresh(force) {
+    if ((polling && !force) || view !== 'queue') return;
     polling = true;
+    const epoch = dataEpoch;
+    const queueBox = $('queueView');
+    if (!queueLoaded) queueBox.classList.add('is-loading');
     try {
-      applyData(await api('/api/orders'));
+      const data = await api('/api/orders');
+      if (epoch !== dataEpoch || mutating > 0) return;   // a click happened while this list was loading, so it is out of date: ignore it
+      applyData(data);
+      queueLoaded = true;
       $('connNote').hidden = true;
     } catch (err) {
       if (err.message !== 'BADPIN') $('connNote').hidden = false;
     } finally {
       polling = false;
+      queueBox.classList.remove('is-loading');
     }
   }
 
@@ -87,10 +98,13 @@
     shopOpen = d.open;
     bufferMin = d.bufferMinutes;
     skew = d.serverTime - Date.now();
-    const sig = JSON.stringify([orders.map(o => [o.token, o.status, o.summary.line, o.amount, o.student]), recent.map(o => o.token), shopOpen]);
+    const sig = sigOf();
     if (sig === lastSig) { renderRecent(); return; }   // nothing changed: leave the screen alone
     lastSig = sig;
     renderAll();
+  }
+  function sigOf() {
+    return JSON.stringify([orders.map(o => [o.token, o.status, o.summary.line, o.amount, o.student]), recent.map(o => o.token), shopOpen]);
   }
 
   function renderAll() {
@@ -213,27 +227,35 @@
 
   async function changeStatus(token, status, button) {
     if (button) button.disabled = true;
+    mutating++; dataEpoch++;
     setStatusLocal(token, status);
-    lastSig = '';
     renderAll();
+    lastSig = sigOf();   // the screen already shows the new state, so the server's matching answer will not redraw it again
+    let failed = false;
     try {
       await api('/api/orders/' + encodeURIComponent(token) + '/status', { method: 'PATCH', body: JSON.stringify({ status }) });
     } catch (err) {
+      failed = true;
       if (err.message !== 'BADPIN') alert('Could not update the order: ' + err.message);
+    } finally {
+      mutating--; dataEpoch++;
     }
-    lastSig = '';
-    refresh();
+    if (failed) lastSig = '';   // saving failed: redraw from what the server really has
+    refresh(true);
   }
 
   async function undo(token, button) {
     button.disabled = true;
+    mutating++; dataEpoch++;
     try {
       await api('/api/orders/' + encodeURIComponent(token) + '/status', { method: 'PATCH', body: JSON.stringify({ status: 'ready' }) });
     } catch (err) {
       alert(err.status === 404 ? 'This order has already been cleared.' : 'Could not undo: ' + err.message);
+    } finally {
+      mutating--; dataEpoch++;
     }
     lastSig = '';
-    refresh();
+    refresh(true);
   }
 
   async function fetchFile(token, idx) {
@@ -290,11 +312,14 @@
     const next = !shopOpen;
     shopOpen = next;
     renderHeaderState();
+    mutating++; dataEpoch++;
     try {
       await api('/api/shop-status', { method: 'PUT', body: JSON.stringify({ open: next }) });
     } catch (err) {
       shopOpen = !next;
       renderHeaderState();
+    } finally {
+      mutating--; dataEpoch++;
     }
   });
 
@@ -315,16 +340,20 @@
     $('viewTitle').textContent = name === 'queue' ? 'Live queue' : 'Analytics';
     document.querySelectorAll('.shop-nav-item').forEach(b => b.classList.toggle('active', b.dataset.view === name));
     history.replaceState(null, '', '#' + name);
-    if (name === 'queue') refresh(); else loadStats();
+    if (name === 'queue') refresh(); else loadStats(statsLoaded ? null : $('analyticsView'));
   }
   document.querySelectorAll('.shop-nav-item').forEach(b => b.addEventListener('click', () => showView(b.dataset.view)));
 
   // ---------------------------------------------------------------- analytics
-  async function loadStats() {
+  async function loadStats(spinBox) {
+    if (spinBox) spinBox.classList.add('is-loading');
     try {
       renderAnalytics(await api('/api/stats?range=' + range));
+      statsLoaded = true;
     } catch (err) {
       if (err.message !== 'BADPIN') $('chartSum').textContent = 'Could not load the numbers. Retrying…';
+    } finally {
+      if (spinBox) spinBox.classList.remove('is-loading');
     }
   }
 
@@ -355,7 +384,7 @@
     if (!b) return;
     range = b.dataset.range;
     document.querySelectorAll('#rangeTabs button').forEach(x => x.classList.toggle('active', x === b));
-    loadStats();
+    loadStats($('chart'));
   });
 
   // ---------------------------------------------------------------- start

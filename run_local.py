@@ -37,7 +37,7 @@ PUBLIC = ["index.html", "style.css", "script.js", "shop.html", "shop.css", "shop
 
 
 def make_route(name):
-    return lambda: FileResponse(HERE / name)
+    return lambda: FileResponse(HERE / name, headers={"Cache-Control": "no-store"})
 
 
 app.add_api_route("/", make_route("index.html"), methods=["GET"], include_in_schema=False)

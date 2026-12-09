@@ -237,3 +237,88 @@ button { font: inherit; color: inherit; }
   .pin-card { padding: 22px; }
 }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+
+/* ================= LIGHT / DARK SWITCH (same button as the student pages) ================= */
+.theme-toggle { position: relative; width: 58px; height: 30px; border-radius: 999px; border: 1px solid var(--border); background: rgba(255,255,255,0.08); cursor: pointer; display: inline-flex; align-items: center; justify-content: space-between; padding: 0 8px; color: var(--text-muted); flex-shrink: 0; }
+.theme-toggle svg { position: relative; z-index: 1; }
+.theme-toggle .t-knob { position: absolute; top: 3px; left: 3px; width: 22px; height: 22px; border-radius: 50%; background: linear-gradient(135deg, var(--violet), var(--violet-2)); transition: transform 0.25s ease; z-index: 0; transform: translateX(28px); }
+.theme-toggle[aria-checked="true"] .t-knob { transform: translateX(0); }
+.theme-toggle .t-moon { color: #fff; }
+.theme-toggle .t-sun { color: #8e88a6; }
+.theme-toggle[aria-checked="true"] .t-moon { color: #8b86a8; }
+.theme-toggle[aria-checked="true"] .t-sun { color: #fff; }
+.theme-toggle:focus-visible { outline: 2px solid var(--violet-2); outline-offset: 2px; }
+
+/* ================= LIGHT MODE: SHOPKEEPER PAGES (shop.html + request.html) ================= */
+html[data-theme="light"] {
+  --text-main: #1e1b3a; --text-muted: #5b5778; --text-faint: #8e8aa8;
+  --border: #e4def7; --panel: #ffffff; --panel-2: #f3f0ff;
+  --green: #22a06b; --amber: #d97706; --orange: #e8742c;
+  color-scheme: light;
+}
+html[data-theme="light"] body { background: #f7f5ff; }
+html[data-theme="light"] body::before {
+  background:
+    radial-gradient(ellipse 42% 46% at 3% 3%,   rgba(167,139,250,0.50), transparent 100%),
+    radial-gradient(ellipse 42% 46% at 97% 97%, rgba(96,165,250,0.50), transparent 100%),
+    radial-gradient(ellipse 34% 38% at 98% 6%,  rgba(244,170,225,0.34), transparent 100%),
+    radial-gradient(ellipse 34% 38% at 2% 96%,  rgba(125,211,252,0.34), transparent 100%),
+    radial-gradient(ellipse 60% 22% at 55% 52%, rgba(255,255,255,0.55), transparent 100%),
+    linear-gradient(135deg, #e0d3ff 0%, #ece4ff 30%, #e3ecff 62%, #c6dcff 100%);
+}
+html[data-theme="light"] .theme-toggle { background: #fff; border-color: #ddd6f6; color: #8b86a8; box-shadow: 0 2px 8px rgba(124,77,255,0.10); }
+html[data-theme="light"] .theme-toggle .t-moon { color: #8b86a8; }
+html[data-theme="light"] .theme-toggle[aria-checked="true"] .t-sun { color: #fff; }
+/* glass sidebar */
+html[data-theme="light"] .shop-side { background: rgba(255,255,255,0.38); border-right-color: rgba(255,255,255,0.75); box-shadow: 6px 0 30px rgba(124,77,255,0.10); }
+html[data-theme="light"] .menu-btn:hover { background: rgba(255,255,255,0.65); }
+html[data-theme="light"] .shop-nav-item:hover { background: rgba(255,255,255,0.65); color: #1e1b3a; }
+html[data-theme="light"] .shop-nav-item.active { background: linear-gradient(135deg, #6a3df0, #8b6bff); color: #fff; box-shadow: 0 8px 18px rgba(106,61,240,0.25); }
+html[data-theme="light"] .nav-count { background: rgba(124,77,255,0.15); color: #5b3fd0; }
+html[data-theme="light"] .shop-nav-item.active .nav-count { background: rgba(255,255,255,0.28); color: #fff; }
+/* header buttons */
+html[data-theme="light"] .icon-btn:hover { color: #1e1b3a; border-color: #a78bfa; }
+html[data-theme="light"] .pause-btn { background: #fff; }
+html[data-theme="light"] .pause-btn:hover { border-color: #a78bfa; }
+html[data-theme="light"] .shop-status { color: #167a52; background: #e6f7ef; }
+html[data-theme="light"] .shop-status.paused { color: #b45309; background: #fff4e0; }
+html[data-theme="light"] .avatar { color: #fff; }
+/* numbers and colours that were pastel for the dark background */
+html[data-theme="light"] .up { color: #167a52; } html[data-theme="light"] .down { color: #b42318; }
+html[data-theme="light"] .stat-value.green { color: #167a52; }
+html[data-theme="light"] .feed-badge { background: #f1eaff; border-color: #c4b5fd; color: #5b21b6; }
+html[data-theme="light"] .token { background: #f1eaff; border-color: #c4b5fd; color: #5b21b6; }
+html[data-theme="light"] .status.ready { color: #167a52; background: #e6f7ef; }
+html[data-theme="light"] .status.printing { color: #b45309; background: #fff4e0; }
+html[data-theme="light"] .act-btn { background: #fff; }
+html[data-theme="light"] .act-btn:hover:not(:disabled) { border-color: #a78bfa; background: #f7f3ff; }
+html[data-theme="light"] .act-btn.primary { color: #fff; }
+html[data-theme="light"] .act-btn.done { color: #167a52; background: #e6f7ef; }
+html[data-theme="light"] .act-btn.pickup { background: var(--green); color: #fff; }
+html[data-theme="light"] .expand-btn:hover { background: #f1eaff; }
+html[data-theme="light"] .chip { background: #f3f0ff; }
+html[data-theme="light"] .chip.colour { color: #b45309; }
+/* queue rows: each order is a white box, ready ones are green */
+html[data-theme="light"] .queue-table tr.row { background: #fff; }
+html[data-theme="light"] .queue-table tr.row td { border-color: #e4def7; }
+html[data-theme="light"] .queue-table tr.row-ready { background: linear-gradient(90deg, #e3f7ec, #f2fbf6); }
+html[data-theme="light"] .queue-table tr.row-ready td { border-color: rgba(34,160,107,0.5); }
+html[data-theme="light"] .row-detail td { background: #f3f0ff; }
+html[data-theme="light"] .recent-card { background: #e9f8f0; border-color: rgba(34,160,107,0.35); }
+@keyframes flashLight { from { background-color: rgba(167,139,250,0.35); } }
+html[data-theme="light"] .row.new td { animation-name: flashLight; }
+/* analytics */
+html[data-theme="light"] .col.peak .xl { color: #167a52; }
+html[data-theme="light"] .peak-tag { color: #fff; }
+html[data-theme="light"] .col.peak .bar.rev { box-shadow: 0 0 14px rgba(124,77,255,0.45); }
+/* PIN screen */
+html[data-theme="light"] .pin-lock { background: rgba(224,214,255,0.92); }
+html[data-theme="light"] .pin-card { background: #fff; box-shadow: 0 24px 60px rgba(60,40,140,0.2); }
+html[data-theme="light"] .pin-card input { background: #f7f5ff; color: #1e1b3a; }
+html[data-theme="light"] .pin-error { color: #b42318; }
+@media (max-width: 760px) {
+  html[data-theme="light"] .shop-side { background: rgba(255,255,255,0.62); border-top-color: rgba(255,255,255,0.8); }
+  html[data-theme="light"] .queue-table tr.row { background: #fff; }
+  html[data-theme="light"] .queue-table tr.row.row-ready { background: linear-gradient(135deg, #e3f7ec, #f2fbf6); border-color: rgba(34,160,107,0.45); }
+  html[data-theme="light"] .queue-table tr.row-detail { background: #f3f0ff; }
+}

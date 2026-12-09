@@ -49,3 +49,15 @@
 .total-row strong { font-size: 1.5rem; color: #5eead4; }
 .req-actions { display: flex; flex-direction: column; gap: 10px; }
 .act-btn.big { margin: 0; padding: 13px; font-size: 0.9rem; width: 100%; }
+
+/* ================= LIGHT MODE: PRINT REQUEST PAGE ================= */
+html[data-theme="light"] .req-note { background: #fff4e0; border-color: rgba(217,119,6,0.5); color: #b45309; }
+html[data-theme="light"] .file-icon.image { color: #167a52; }
+html[data-theme="light"] .sum-list > div { border-bottom-color: #ece7fb; }
+html[data-theme="light"] .total-row strong { color: #0d8f80; }
+html[data-theme="light"] .file-icon { color: #5b21b6; }
+html[data-theme="light"] .sheet-chip span { background: #ece7ff; }
+html[data-theme="light"] .tile.on-violet { background: #efe6ff; border-color: #a78bfa; }
+html[data-theme="light"] .tile.on-teal { background: #e3f7ec; }
+html[data-theme="light"] .tile.on-colour { background: #fff1e6; }
+html[data-theme="light"] .sheet-chip.colour span { background: var(--orange); color: #fff; }

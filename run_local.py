@@ -33,7 +33,7 @@ from printease import app  # noqa: E402
 
 # Only these files are served, so .env and the backend source can never be downloaded.
 PUBLIC = ["index.html", "style.css", "script.js", "shop.html", "shop.css", "shop.js",
-          "request.html", "request.css", "request.js"]
+          "request.html", "request.css", "request.js", "theme.js"]
 
 
 def make_route(name):

@@ -675,6 +675,6 @@ html[data-theme="light"]:is([data-view="config"],[data-view="pay"],[data-view="t
 html[data-theme="light"]:is([data-view="upload"],[data-view="config"],[data-view="pay"],[data-view="track"]) .modal { background: #fff; color: #1e1b3a; border-color: #e4def7; box-shadow: 0 24px 60px rgba(60,40,140,0.25); }
 html[data-theme="light"]:is([data-view="upload"],[data-view="config"],[data-view="pay"],[data-view="track"]) .modal::backdrop { background: rgba(60,50,110,0.35); }
 html[data-theme="light"]:is([data-view="upload"],[data-view="config"],[data-view="pay"],[data-view="track"]) .modal-actions button { background: #fff; color: #1e1b3a; border-color: #ddd6f6; }
-html[data-theme="light"]:is([data-view="upload"],[data-view="config"],[data-view="pay"],[data-view="track"]) .modal-actions button.primary { color: #fff; border: none; }
+html[data-theme="light"]:is([data-view="upload"],[data-view="config"],[data-view="pay"],[data-view="track"]) .modal-actions button.primary { color: #fff; border: none; background: linear-gradient(135deg, #6a3df0, #8b6bff); }
 html[data-theme="light"]:is([data-view="upload"],[data-view="config"],[data-view="pay"],[data-view="track"]) .spinner { border-color: rgba(124,77,255,0.18); border-top-color: #7c4dff; }
 html[data-theme="light"]:is([data-view="upload"],[data-view="config"],[data-view="pay"],[data-view="track"]) .qr-box { border: 1px solid #e4def7; }

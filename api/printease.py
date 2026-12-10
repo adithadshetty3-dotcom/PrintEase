@@ -35,7 +35,11 @@ MAX_FILE_BYTES = 100 * 1024 * 1024
 CHUNK = 3 * 1024 * 1024          # the browser sends files in pieces of exactly this size
 CHUNK_LIMIT = 4 * 1024 * 1024    # Vercel rejects request bodies over 4.5 MB
 STATUSES = {"ready", "picked_up"}   # the only statuses the shopkeeper can set (waiting/printing are automatic)
-PICKUP_BUFFER_MIN = 30        # picked-up orders (and their files) stay this long so a mis-click can be undone
+PICKUP_BUFFER_MIN = 30        # a picked-up order stays in "Recently picked up" this long so a mis-click can be undone
+COMPLAINT_MAX = 2000           # longest complaint message, in characters
+COMPLAINT_PHOTOS = 3           # photos a student can attach to a complaint
+COMPLAINT_PHOTO_BYTES = 1_000_000   # per photo after the browser shrinks it; 3 photos as base64 stay under Vercel's 4.5 MB request limit
+COMPLAINT_HOURS = 24          # after pick-up the order and its files are kept this long, so the student can report an issue
 TZ = "Asia/Kolkata"
 
 # allowed file types: extension -> (kind, mime type, accepted first bytes)
@@ -82,6 +86,20 @@ CREATE TABLE IF NOT EXISTS pe_file_chunks (
 );
 CREATE TABLE IF NOT EXISTS pe_settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 ALTER TABLE pe_orders ADD COLUMN IF NOT EXISTS picked_up_at TIMESTAMPTZ;
+-- complaint box: the student's message (encrypted) and where it stands ('open' while the shopkeeper still has to fix it, then 'resolved')
+ALTER TABLE pe_orders ADD COLUMN IF NOT EXISTS complaint TEXT;
+ALTER TABLE pe_orders ADD COLUMN IF NOT EXISTS complaint_at TIMESTAMPTZ;
+ALTER TABLE pe_orders ADD COLUMN IF NOT EXISTS complaint_state TEXT;
+-- photos the student attached to the complaint (encrypted); deleted together with the order
+CREATE TABLE IF NOT EXISTS pe_complaint_images (
+    id       SERIAL PRIMARY KEY,
+    order_id INTEGER NOT NULL REFERENCES pe_orders(id) ON DELETE CASCADE,
+    idx      INTEGER NOT NULL,
+    ext      TEXT NOT NULL,
+    data     BYTEA NOT NULL,            -- encrypted
+    UNIQUE (order_id, idx)
+);
+ALTER TABLE pe_complaint_images ENABLE ROW LEVEL SECURITY;
 -- anonymous numbers for the Analytics page; kept after an order (and its files) is deleted
 CREATE TABLE IF NOT EXISTS pe_stats (
     token   TEXT PRIMARY KEY,
@@ -419,7 +437,15 @@ def order_json(o, full=False):
         "paidAt": ms(o["paid_at"]),
         "pickedUpAt": ms(o.get("picked_up_at")),
         "summary": order_summary(details),
+        "complaint": None,
     }
+    if o.get("complaint_state"):
+        try:
+            text = decrypt_text(o["complaint"]) if o.get("complaint") else ""
+        except (InvalidTag, ValueError):
+            text = "(unreadable: encryption key changed)"
+        out["complaint"] = {"state": o["complaint_state"], "text": text, "at": ms(o.get("complaint_at")),
+                            "images": int(o.get("complaint_images") or 0)}
     if full:
         out["details"] = details
         out["files"] = [d["name"] for d in details]
@@ -543,10 +569,11 @@ def cleanup(conn, force=False):
     if not force and time.time() - _last_cleanup < CLEANUP_EVERY:
         return
     _last_cleanup = time.time()
-    # picked-up orders: after the undo window the order, its files and its name are deleted
+    # picked-up orders: once the complaint window is over, the order, its files and its name are deleted
+    # (an order with an open complaint is not 'picked_up', so it is never deleted while it still needs fixing)
     conn.execute(
-        "DELETE FROM pe_orders WHERE status = 'picked_up' AND picked_up_at < now() - make_interval(mins => %s)",
-        (PICKUP_BUFFER_MIN,),
+        "DELETE FROM pe_orders WHERE status = 'picked_up' AND picked_up_at < now() - make_interval(hours => %s)",
+        (COMPLAINT_HOURS,),
     )
     # orders whose upload never finished
     conn.execute("DELETE FROM pe_orders WHERE status = 'uploading' AND paid_at < now() - interval '1 hour'")
@@ -558,7 +585,12 @@ def list_orders(x_shop_pin: Optional[str] = Header(None)):
     with db() as conn:
         cleanup(conn)
         rows = conn.execute(
-            "SELECT * FROM pe_orders WHERE status IN ('waiting', 'printing', 'ready', 'picked_up') ORDER BY id"
+            """SELECT *, (SELECT count(*) FROM pe_complaint_images i WHERE i.order_id = pe_orders.id) AS complaint_images
+               FROM pe_orders
+               WHERE status IN ('waiting', 'printing', 'ready', 'complaint')
+                  OR (status = 'picked_up' AND picked_up_at > now() - make_interval(mins => %s))
+               ORDER BY id""",
+            (PICKUP_BUFFER_MIN,),
         ).fetchall()
         is_open = shop_is_open(conn)
     orders = [order_json(r) for r in rows]
@@ -567,6 +599,7 @@ def list_orders(x_shop_pin: Optional[str] = Header(None)):
         "recent": [o for o in reversed(orders) if o["status"] == "picked_up"],
         "open": is_open,
         "bufferMinutes": PICKUP_BUFFER_MIN,
+        "complaintHours": COMPLAINT_HOURS,
         "serverTime": int(time.time() * 1000),
     }
 
@@ -575,7 +608,9 @@ def list_orders(x_shop_pin: Optional[str] = Header(None)):
 def get_order(token: str, x_shop_pin: Optional[str] = Header(None)):
     require_pin(x_shop_pin)
     with db() as conn:
-        o = conn.execute("SELECT * FROM pe_orders WHERE token = %s AND status <> 'uploading'", (token,)).fetchone()
+        o = conn.execute(
+            """SELECT *, (SELECT count(*) FROM pe_complaint_images i WHERE i.order_id = pe_orders.id) AS complaint_images
+               FROM pe_orders WHERE token = %s AND status <> 'uploading'""", (token,)).fetchone()
     if not o:
         raise HTTPException(404, "Order not found")
     return order_json(o, full=True)
@@ -587,18 +622,19 @@ class StatusChange(BaseModel):
 
 @app.patch("/api/orders/{token}/status")
 def change_status(token: str, body: StatusChange, x_shop_pin: Optional[str] = Header(None)):
-    """ready: from waiting/printing (or undo a pick-up).  picked_up: only from ready.
-    Repeating the same change (a double click) does nothing."""
+    """ready: from waiting/printing, from a complaint (= "Resolve & Ready again"), or to undo a pick-up.
+    picked_up: only from ready.  Repeating the same change (a double click) does nothing."""
     require_pin(x_shop_pin)
     if body.status not in STATUSES:
         raise HTTPException(422, "Bad status")
-    allowed = ("waiting", "printing", "picked_up") if body.status == "ready" else ("ready",)
+    allowed = ("waiting", "printing", "picked_up", "complaint") if body.status == "ready" else ("ready",)
     with db() as conn:
         o = conn.execute(
             """UPDATE pe_orders SET status = %s,
-                      picked_up_at = CASE WHEN %s = 'picked_up' THEN now() ELSE NULL END
+                      picked_up_at = CASE WHEN %s = 'picked_up' THEN now() ELSE NULL END,
+                      complaint_state = CASE WHEN status = 'complaint' AND %s = 'ready' THEN 'resolved' ELSE complaint_state END
                WHERE token = %s AND status = ANY(%s) RETURNING id""",
-            (body.status, body.status, token, list(allowed)),
+            (body.status, body.status, body.status, token, list(allowed)),
         ).fetchone()
         if not o:
             cur = conn.execute("SELECT status FROM pe_orders WHERE token = %s AND status <> 'uploading'", (token,)).fetchone()
@@ -677,20 +713,109 @@ def track(token: str):
     with db() as conn:
         o = conn.execute(
             """SELECT o.token, o.status, o.bw + o.colour AS sheets, o.amount, o.paid_at, o.picked_up_at,
+                 o.complaint_at, o.complaint_state,
+                 (SELECT count(*) FROM pe_complaint_images i WHERE i.order_id = o.id) AS complaint_images,
+                 (o.status = 'picked_up' AND o.picked_up_at > now() - make_interval(hours => %s)) AS can_complain,
                  (SELECT count(*) FROM pe_orders p WHERE p.status IN ('waiting', 'printing') AND p.id < o.id) AS ahead,
                  (SELECT coalesce(sum(p.bw + p.colour), 0) FROM pe_orders p
                     WHERE p.status IN ('waiting', 'printing') AND p.id < o.id) AS sheets_ahead
                FROM pe_orders o WHERE o.token = %s AND o.status <> 'uploading'""",
-            (token,),
+            (COMPLAINT_HOURS, token),
         ).fetchone()
         is_open = shop_is_open(conn)
     if not o:
         raise HTTPException(404, "Order not found")
+    # the public tracking page only learns the state of a complaint, never its message or photos (tokens are guessable)
+    complaint = None
+    if o["complaint_state"]:
+        complaint = {"state": o["complaint_state"], "at": ms(o["complaint_at"]), "images": int(o["complaint_images"])}
     return {
         "token": o["token"], "status": o["status"], "sheets": o["sheets"], "amount": o["amount"],
         "paidAt": ms(o["paid_at"]), "ahead": int(o["ahead"]), "sheetsAhead": int(o["sheets_ahead"]),
-        "shopOpen": is_open,
+        "shopOpen": is_open, "canComplain": bool(o["can_complain"]), "complaint": complaint,
     }
+
+
+class ComplaintIn(BaseModel):
+    text: str = Field(default="", max_length=COMPLAINT_MAX + 1000)   # trimmed and checked again below
+    images: list[str] = Field(default_factory=list, max_length=COMPLAINT_PHOTOS)   # base64 photos (optional)
+
+
+PHOTO_TYPES = {"jpg": b"\xff\xd8\xff", "png": b"\x89PNG\r\n\x1a\n", "webp": b"RIFF"}
+
+
+def read_photo(value: str):
+    """Decode one base64 photo and check it really is a JPEG, PNG or WebP of a sane size."""
+    if value.startswith("data:"):
+        value = value.split(",", 1)[-1]
+    try:
+        data = base64.b64decode(value, validate=True)
+    except Exception:
+        raise HTTPException(422, "One of the photos could not be read")
+    if not 100 <= len(data) <= COMPLAINT_PHOTO_BYTES:
+        raise HTTPException(422, "A photo is empty or too large (the browser normally shrinks it first)")
+    for ext, magic in PHOTO_TYPES.items():
+        if data.startswith(magic) and (ext != "webp" or data[8:12] == b"WEBP"):
+            return ext, data
+    raise HTTPException(422, "Photos must be JPG, PNG or WebP images")
+
+
+@app.post("/api/track/{token}/complaint")
+def file_complaint(token: str, body: ComplaintIn):
+    """Complaint box: after pick-up the student can report an issue. The order then comes back to the
+    shopkeeper's queue as a complaint. Public like tracking: the token is the student's key."""
+    if not re.fullmatch(r"PE-\d{3,7}", token):
+        raise HTTPException(404, "Order not found")
+    text = "\n".join(line.strip() for line in body.text.strip().splitlines())
+    text = re.sub(r"\n{3,}", "\n\n", text)
+    if len(text) > COMPLAINT_MAX:
+        raise HTTPException(422, f"Please keep the message under {COMPLAINT_MAX} characters")
+    if any(unicodedata.category(c) == "Cc" and c != "\n" for c in text):
+        raise HTTPException(422, "The message contains characters that are not allowed")
+    photos = [read_photo(v) for v in body.images]
+    if not text and not photos:
+        raise HTTPException(422, "Please describe the issue or attach a photo")
+    with db() as conn:
+        o = conn.execute(
+            """UPDATE pe_orders SET status = 'complaint', complaint = %s, complaint_at = now(), complaint_state = 'open'
+               WHERE token = %s AND status = 'picked_up' AND picked_up_at > now() - make_interval(hours => %s)
+               RETURNING id""",
+            (encrypt_text(text), token, COMPLAINT_HOURS),
+        ).fetchone()
+        if not o:
+            cur = conn.execute("SELECT status FROM pe_orders WHERE token = %s AND status <> 'uploading'", (token,)).fetchone()
+            if not cur:
+                raise HTTPException(404, "Order not found")
+            if cur["status"] == "complaint":
+                raise HTTPException(409, "Your complaint has already been sent")
+            if cur["status"] != "picked_up":
+                raise HTTPException(409, "You can report an issue once the order has been picked up")
+            raise HTTPException(410, f"The {COMPLAINT_HOURS}-hour period to report an issue has ended")
+        conn.execute("DELETE FROM pe_complaint_images WHERE order_id = %s", (o["id"],))   # a new complaint replaces the old photos
+        for i, (ext, data) in enumerate(photos):
+            conn.execute(
+                "INSERT INTO pe_complaint_images (order_id, idx, ext, data) VALUES (%s, %s, %s, %s)",
+                (o["id"], i, ext, encrypt(data, f"cimg:{o['id']}:{i}".encode())),
+            )
+    return {"ok": True}
+
+
+@app.get("/api/orders/{token}/complaint-images/{idx}")
+def complaint_image(token: str, idx: int, x_shop_pin: Optional[str] = Header(None)):
+    """A photo the student attached to a complaint (shopkeeper only)."""
+    require_pin(x_shop_pin)
+    with db() as conn:
+        row = conn.execute(
+            """SELECT i.ext, i.data, o.id AS oid FROM pe_complaint_images i JOIN pe_orders o ON o.id = i.order_id
+               WHERE o.token = %s AND i.idx = %s""", (token, idx)).fetchone()
+    if not row:
+        raise HTTPException(404, "Photo not found")
+    try:
+        data = decrypt(bytes(row["data"]), f"cimg:{row['oid']}:{idx}".encode())
+    except InvalidTag:
+        raise HTTPException(500, "Could not decrypt this photo (the encryption key may have changed)")
+    mime = {"jpg": "image/jpeg", "png": "image/png", "webp": "image/webp"}[row["ext"]]
+    return Response(content=data, media_type=mime, headers={"X-Content-Type-Options": "nosniff", "Cache-Control": "private, max-age=3600"})
 
 
 # ------------------------------------------------------------------ analytics

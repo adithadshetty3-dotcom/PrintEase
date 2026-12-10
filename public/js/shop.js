@@ -14,6 +14,7 @@
   let recent = [];       // picked up, still inside the undo window
   let shopOpen = true;
   let bufferMin = 30;
+  let complaintHours = 24;
   let skew = 0;          // server clock minus this computer's clock
   let lastSig = '';
   let view = 'queue';
@@ -97,6 +98,7 @@
     recent = d.recent;
     shopOpen = d.open;
     bufferMin = d.bufferMinutes;
+    complaintHours = d.complaintHours || complaintHours;
     skew = d.serverTime - Date.now();
     const sig = sigOf();
     if (sig === lastSig) { renderRecent(); return; }   // nothing changed: leave the screen alone
@@ -104,7 +106,7 @@
     renderAll();
   }
   function sigOf() {
-    return JSON.stringify([orders.map(o => [o.token, o.status, o.summary.line, o.amount, o.student]), recent.map(o => o.token), shopOpen]);
+    return JSON.stringify([orders.map(o => [o.token, o.status, o.summary.line, o.amount, o.student, o.complaint ? o.complaint.state : '']), recent.map(o => o.token), shopOpen]);
   }
 
   function renderAll() {
@@ -130,11 +132,12 @@
     const printing = orders.filter(o => o.status === 'printing');
     const waiting = orders.filter(o => o.status === 'waiting');
     const ready = orders.filter(o => o.status === 'ready');
+    const complaints = orders.filter(o => o.status === 'complaint');
     const toPrint = [...printing, ...waiting];
     const bw = toPrint.reduce((n, o) => n + o.bw, 0);
     const colour = toPrint.reduce((n, o) => n + o.colour, 0);
     $('statQueue').textContent = orders.length;
-    $('statQueueSub').innerHTML = `<b>${printing.length} printing</b> · ${waiting.length} waiting · ${ready.length} ready`;
+    $('statQueueSub').innerHTML = `<b>${printing.length} printing</b> · ${waiting.length} waiting · ${ready.length} ready` + (complaints.length ? ` · <b>${complaints.length} complaint${complaints.length === 1 ? '' : 's'}</b>` : '');
     $('statSheets').textContent = bw + colour;
     $('statSheetsSub').innerHTML = `${bw} B&amp;W | <b>${colour} colour</b>`;
     $('statPending').textContent = waiting.length;
@@ -145,7 +148,7 @@
   }
 
   // ---------------------------------------------------------------- queue table
-  const STATUS_LABEL = { waiting: 'Waiting', printing: 'Printing', ready: 'Ready' };
+  const STATUS_LABEL = { waiting: 'Waiting', printing: 'Printing', ready: 'Ready', complaint: 'Complaint' };
   const CHEVRON = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>';
 
   function detailRow(o) {
@@ -158,7 +161,28 @@
         <span class="chip${colourClass}">${esc(f.colour)}</span>
         ${f.type === 'pdf' ? `<span class="chip">${esc(f.pages)}</span>` : ''}</div>`;
     }).join('');
-    return `<tr class="row-detail"><td colspan="9"><div class="detail-box">${files}</div></td></tr>`;
+    const c = o.complaint;
+    const note = c ? complaintNote(o, `Student's complaint${c.state === 'resolved' ? ' (resolved)' : ''}`) : '';
+    return `<tr class="row-detail"><td colspan="9"><div class="detail-box">${note}${files}</div></td></tr>`;
+  }
+
+  // complaint text + photo buttons (text may be empty when the student sent only photos)
+  function complaintNote(o, label) {
+    const c = o.complaint;
+    const text = c.text ? esc(c.text) : '<i>(photo only, no message)</i>';
+    const photos = c.images > 0
+      ? `<div class="complaint-photo-btns">${Array.from({ length: c.images }, (_, i) => `<button class="act-btn" type="button" data-act="cphoto" data-token="${esc(o.token)}" data-idx="${i}">📷 Photo ${i + 1}</button>`).join('')}</div>` : '';
+    return `<div class="complaint-note"><b>${label}:</b> ${text}${photos}</div>`;
+  }
+  async function openComplaintPhoto(token, idx) {
+    const tab = window.open('', '_blank');
+    try {
+      const pin = await getPin();
+      const res = await fetch(`/api/orders/${encodeURIComponent(token)}/complaint-images/${idx}`, { headers: { 'X-Shop-Pin': pin } });
+      if (!res.ok) throw new Error(res.status === 410 ? 'The photo was deleted.' : 'Could not get the photo.');
+      const blob = await res.blob();
+      if (tab) tab.location.href = URL.createObjectURL(blob);
+    } catch (err) { if (tab) tab.close(); alert(err.message); }
   }
 
   function renderQueue() {
@@ -170,6 +194,7 @@
     }
     body.innerHTML = orders.map((o, i) => {
       const ready = o.status === 'ready';
+      const isComplaint = o.status === 'complaint';
       const open = openTokens.has(o.token);
       const isNew = !firstLoad && !seen.has(o.token);
       seen.add(o.token);
@@ -181,14 +206,14 @@
         <td class="c-sum"><div class="sum-line" title="${esc(o.summary.line)}">${esc(o.summary.line)}</div></td>
         <td class="c-sheets">${o.bw + o.colour}</td>
         <td class="c-amount">${inr(o.amount)}</td>
-        <td class="c-status"><span class="status ${o.status}">${STATUS_LABEL[o.status] || o.status}</span></td>
+        <td class="c-status"><span class="status ${o.status}">${STATUS_LABEL[o.status] || o.status}</span>${isComplaint ? `<button type="button" class="view-complaint" data-act="toggle" data-token="${t}">${open ? 'Hide' : 'View'} complaint</button>` : ''}${ready && o.complaint && o.complaint.state === 'resolved' ? '<small class="resolved-tag">Complaint resolved</small>' : ''}</td>
         <td class="c-act">
           <button class="act-btn" type="button" data-act="open" data-token="${t}">Open File</button>
           <button class="act-btn icon" type="button" data-act="download" data-token="${t}" title="Download the file(s)" aria-label="Download files of ${t}">⬇</button>
           ${ready
             ? '<button class="act-btn done" type="button" disabled>✓ Ready</button>'
-            : `<button class="act-btn primary" type="button" data-act="ready" data-token="${t}">Mark as Ready</button>`}
-          <button class="act-btn${ready ? ' pickup' : ''}" type="button" data-act="picked-up" data-token="${t}" ${ready ? '' : 'disabled'}>Picked Up</button>
+            : `<button class="act-btn primary" type="button" data-act="ready" data-token="${t}">${isComplaint ? 'Resolve &amp; Ready again' : 'Mark as Ready'}</button>`}
+          ${isComplaint ? '' : `<button class="act-btn${ready ? ' pickup' : ''}" type="button" data-act="picked-up" data-token="${t}" ${ready ? '' : 'disabled'}>Picked Up</button>`}
         </td>
         <td class="c-tog"><button class="expand-btn" type="button" data-act="toggle" data-token="${t}" aria-expanded="${open}" aria-label="Show details of ${t}">${CHEVRON}</button></td>
       </tr>${open ? detailRow(o) : ''}`;
@@ -203,12 +228,12 @@
     const box = $('recentBox');
     box.hidden = recent.length === 0;
     if (!recent.length) { $('recentGrid').innerHTML = ''; return; }
-    $('recentHint').textContent = `You can undo a mistake for ${bufferMin} minutes. After that the order and its files are deleted.`;
+    $('recentHint').textContent = `You can undo a mistake for ${bufferMin} minutes. The order and its files are kept for ${complaintHours} hours after pick-up, in case the student reports an issue, then deleted.`;
     $('recentGrid').innerHTML = recent.map(o => {
-      const gone = Math.max(0, bufferMin - minutesSince(o.pickedUpAt));
+      const left = Math.max(0, bufferMin - minutesSince(o.pickedUpAt));
       return `<div class="recent-card">
         <div><strong>${esc(o.token)}</strong> · ${esc(o.student)}
-          <small>Picked up ${minutesSince(o.pickedUpAt)} min ago · files deleted in ${gone} min</small></div>
+          <small>Picked up ${minutesSince(o.pickedUpAt)} min ago · undo possible for ${left} more min</small></div>
         <button class="act-btn" type="button" data-act="undo" data-token="${esc(o.token)}">Undo</button></div>`;
     }).join('');
   }
@@ -221,6 +246,7 @@
       orders = orders.filter(x => x !== o);
       recent = [{ ...o, status: 'picked_up', pickedUpAt: Date.now() + skew }, ...recent];
     } else {
+      if (status === 'ready' && o.status === 'complaint' && o.complaint) o.complaint = { ...o.complaint, state: 'resolved' };   // Resolve & Ready again
       o.status = status;
     }
   }
@@ -299,6 +325,7 @@
         break;
       case 'open': location.href = 'request.html?token=' + encodeURIComponent(token); break;
       case 'download': downloadOrder(token, button); break;
+      case 'cphoto': openComplaintPhoto(token, button.dataset.idx); break;
       case 'ready': changeStatus(token, 'ready', button); break;
       case 'picked-up': changeStatus(token, 'picked_up', button); break;
     }

@@ -349,3 +349,21 @@ html[data-theme="light"] .brand .ease { color: #7c4dff; }
 .shop-head { justify-content: space-between; }
 .shop-page-title { flex: none; min-width: 0; margin-bottom: 20px; }
 @media (max-width: 760px) { .shop-page-title { margin-bottom: 14px; } }
+
+/* ---------- complaint box: orders the student has reported (shopkeeper side) ---------- */
+.status.complaint { color: var(--orange); border-color: rgba(232,116,44,0.6); background: rgba(232,116,44,0.1); }
+.queue-table tr.row-complaint { background: linear-gradient(90deg, rgba(232,116,44,0.14), rgba(232,116,44,0.05)); }
+.queue-table tr.row-complaint td { border-color: rgba(232,116,44,0.45); }
+.complaint-note { max-height: 240px; overflow-y: auto; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 0.86rem; padding: 10px 12px; border-radius: 10px; border: 1px solid rgba(232,116,44,0.45); background: rgba(232,116,44,0.08); }
+.complaint-note b { color: var(--orange); }
+.resolved-tag { display: block; margin-top: 4px; color: var(--text-faint); font-size: 0.7rem; }
+html[data-theme="light"] .status.complaint { color: #c2410c; background: #fff1e8; }
+html[data-theme="light"] .queue-table tr.row-complaint { background: linear-gradient(90deg, #fff0e6, #fff8f3); }
+html[data-theme="light"] .complaint-note { background: #fff4ec; }
+html[data-theme="light"] .complaint-note b { color: #c2410c; }
+@media (max-width: 760px) { .queue-table tr.row.row-complaint { background: linear-gradient(135deg, rgba(232,116,44,0.16), rgba(232,116,44,0.05)); border-color: rgba(232,116,44,0.4); } }
+
+.complaint-photo-btns { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+
+.view-complaint { display: block; margin-top: 4px; padding: 0; background: none; border: none; color: var(--orange); font-size: 0.74rem; text-decoration: underline; cursor: pointer; }
+html[data-theme="light"] .view-complaint { color: #c2410c; }

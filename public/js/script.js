@@ -987,7 +987,16 @@ function renderTrackTabs() {
   });
 }
 
+let lastTrackSig = '';
 function renderTrack(token, d) {
+  // while the student is typing a complaint, the 5-second refresh must not rebuild the card and wipe the text
+  const sig = JSON.stringify([token, d && d.gone, d && d.status, d && d.canComplain, d && d.complaint && d.complaint.state, d && d.ahead, d && d.sheetsAhead]);
+  if (sig === lastTrackSig && trackCard.querySelector('.complaint-box textarea')) {
+    const upd = trackCard.querySelector('.track-updated');
+    if (upd) upd.textContent = 'Updated ' + new Date().toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit', second: '2-digit' });
+    return;
+  }
+  lastTrackSig = sig;
   trackCard.innerHTML = '';
   if (!token) {
     trackCard.append(el('div', 'track-empty', 'No order to show yet. Place an order, or type a token above.'));
@@ -998,6 +1007,7 @@ function renderTrack(token, d) {
     return;
   }
   const st = d.status;
+  const resolved = st === 'ready' && d.complaint && d.complaint.state === 'resolved';   // a complaint that the shop has fixed
   const hero = el('div', 'track-hero ' + st);
   hero.append(el('div', 'track-token', token));
   let headline, sub;
@@ -1007,8 +1017,11 @@ function renderTrack(token, d) {
   } else if (st === 'printing') {
     headline = 'Your order is being printed now';
     sub = 'It will be ready soon. This page changes to "Ready for pickup" by itself.';
+  } else if (st === 'complaint') {
+    headline = 'Your complaint has been sent';
+    sub = 'The shop is looking into it. This page changes by itself when it is fixed.';
   } else if (st === 'ready') {
-    headline = 'Ready for pickup!';
+    headline = resolved ? 'Fixed! Ready for pickup again' : 'Ready for pickup!';
     sub = `Go to the counter and show token ${token}.`;
   } else {
     headline = 'Collected. Thank you for using PrintEase!';
@@ -1016,8 +1029,22 @@ function renderTrack(token, d) {
   }
   hero.append(el('div', 'track-headline', headline), el('div', 'track-sub', sub));
   trackCard.appendChild(hero);
+  if (st === 'complaint') {
+    const mine = savedComplaint(token);
+    const nPhotos = d.complaint ? d.complaint.images : 0;
+    if ((mine && mine.text) || nPhotos) {
+      trackCard.append(el('div', 'complaint-label', 'Your message to the shop'));
+      if (mine && mine.text) trackCard.append(el('div', 'complaint-quote', mine.text));
+      if (nPhotos) trackCard.append(el('div', 'complaint-label', `📷 ${nPhotos} photo${nPhotos === 1 ? '' : 's'} attached`));
+    }
+  }
 
-  const steps = [
+  const steps = (st === 'complaint' || resolved) ? [
+    { label: 'Order collected', note: 'You picked it up', done: true },
+    { label: 'Complaint received', note: 'Sent to the shop', done: true },
+    { label: 'Being fixed', note: 'The shop is checking your order', done: resolved, current: st === 'complaint' },
+    { label: 'Ready to collect again', note: 'Collect from the counter', done: false, current: resolved },
+  ] : [
     { label: 'Payment confirmed', note: `₹${d.amount} paid`, done: true },
     { label: 'In the queue', note: 'Waiting for your turn', done: st !== 'waiting', current: st === 'waiting' },
     { label: 'Printing', note: `${d.sheets} sheet${d.sheets === 1 ? '' : 's'}`, done: st === 'ready' || st === 'picked_up', current: st === 'printing' },
@@ -1031,7 +1058,150 @@ function renderTrack(token, d) {
     list.appendChild(li);
   });
   trackCard.appendChild(list);
+  if (st === 'picked_up' && d.canComplain) trackCard.appendChild(complaintBox(token));
   trackCard.appendChild(el('div', 'track-updated', 'Updated ' + new Date().toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit', second: '2-digit' })));
+}
+
+// ---------- complaint box (shown after pick-up) ----------
+const COMPLAINT_MAX_CHARS = 2000;
+const COMPLAINT_MAX_PHOTOS = 3;
+const PHOTO_TARGET_BYTES = 900 * 1024;   // every photo is shrunk to about this size before it is sent
+
+// The message is not shown by the public tracking page (it is private), so this device remembers what the student sent.
+function savedComplaint(token) {
+  try { return JSON.parse(localStorage.getItem('printeaseComplaint:' + token) || 'null'); } catch (e) { return null; }
+}
+function saveComplaint(token, text) {
+  try { localStorage.setItem('printeaseComplaint:' + token, JSON.stringify({ text })); } catch (e) { /* storage blocked: the message just is not shown again */ }
+}
+
+// Shrinks a photo (max 1600 px wide or high, JPEG) so that it uploads quickly. This also removes hidden data such as the location.
+async function shrinkPhoto(file) {
+  if (!/^image\//.test(file.type)) throw new Error(`${file.name} is not an image`);
+  let bitmap;
+  try { bitmap = await createImageBitmap(file); } catch (e) { throw new Error(`${file.name} cannot be opened. Please use a JPG, PNG or WebP photo.`); }
+  let scale = Math.min(1, 1600 / Math.max(bitmap.width, bitmap.height));
+  for (let attempt = 0; attempt < 6; attempt++) {
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.max(1, Math.round(bitmap.width * scale));
+    canvas.height = Math.max(1, Math.round(bitmap.height * scale));
+    const ctx = canvas.getContext('2d');
+    ctx.fillStyle = '#fff';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+    const quality = Math.max(0.5, 0.85 - attempt * 0.07);
+    const blob = await new Promise(resolve => canvas.toBlob(resolve, 'image/jpeg', quality));
+    if (blob && blob.size <= PHOTO_TARGET_BYTES) { bitmap.close && bitmap.close(); return blob; }
+    scale *= 0.8;
+  }
+  bitmap.close && bitmap.close();
+  throw new Error(`${file.name} is too large. Please choose a smaller photo.`);
+}
+const blobToDataUrl = blob => new Promise((resolve, reject) => {
+  const r = new FileReader();
+  r.onload = () => resolve(r.result);
+  r.onerror = () => reject(new Error('Could not read the photo'));
+  r.readAsDataURL(blob);
+});
+
+function complaintBox(token) {
+  const box = el('div', 'complaint-box');
+  box.append(
+    el('h3', '', 'Any issue with this order?'),
+    el('p', '', 'If something is wrong with your print, tell us here. You can also add photos to show the problem. The shop will look into it and fix it.')
+  );
+  const area = document.createElement('textarea');
+  area.className = 'name-input';
+  area.maxLength = COMPLAINT_MAX_CHARS;
+  area.rows = 5;
+  area.placeholder = 'Describe the issue, e.g. page 2 is blurry or a page is missing';
+  area.setAttribute('aria-label', 'Describe the issue with your order');
+
+  const photos = [];   // { blob, url }
+  const strip = el('div', 'complaint-photos');
+  const picker = document.createElement('input');
+  picker.type = 'file';
+  picker.accept = 'image/*';
+  picker.multiple = true;
+  picker.hidden = true;
+  const addBtn = el('button', 'ctrl-btn', '📷 Add photos');
+  addBtn.type = 'button';
+  const photoNote = el('span', 'complaint-count', `Up to ${COMPLAINT_MAX_PHOTOS} photos`);
+  const count = el('span', 'complaint-count', `0 / ${COMPLAINT_MAX_CHARS}`);
+  const send = el('button', 'apply-range-btn', 'Send complaint');
+  send.type = 'button';
+  send.disabled = true;
+  const error = el('div', 'upload-error');
+  error.hidden = true;
+  const showError = msg => { error.textContent = msg; error.hidden = !msg; };
+  const refresh = () => {
+    count.textContent = `${area.value.length} / ${COMPLAINT_MAX_CHARS}`;
+    send.disabled = !(area.value.trim() || photos.length);
+    addBtn.disabled = photos.length >= COMPLAINT_MAX_PHOTOS;
+    strip.hidden = !photos.length;
+  };
+  const drawPhotos = () => {
+    strip.innerHTML = '';
+    photos.forEach((p, i) => {
+      const tile = el('div', 'complaint-photo');
+      const img = document.createElement('img');
+      img.src = p.url;
+      img.alt = `Photo ${i + 1}`;
+      const rm = el('button', '', '×');
+      rm.type = 'button';
+      rm.setAttribute('aria-label', `Remove photo ${i + 1}`);
+      rm.addEventListener('click', () => { URL.revokeObjectURL(p.url); photos.splice(i, 1); drawPhotos(); refresh(); showError(''); });
+      tile.append(img, rm);
+      strip.appendChild(tile);
+    });
+  };
+  area.addEventListener('input', () => { refresh(); showError(''); });
+  addBtn.addEventListener('click', () => picker.click());
+  picker.addEventListener('change', async () => {
+    const files = [...picker.files];
+    picker.value = '';
+    showError('');
+    if (files.length > COMPLAINT_MAX_PHOTOS - photos.length) showError(`You can attach up to ${COMPLAINT_MAX_PHOTOS} photos.`);
+    addBtn.disabled = true;
+    for (const file of files.slice(0, COMPLAINT_MAX_PHOTOS - photos.length)) {
+      try {
+        const blob = await shrinkPhoto(file);
+        photos.push({ blob, url: URL.createObjectURL(blob) });
+      } catch (err) { showError(err.message); }
+    }
+    drawPhotos();
+    refresh();
+  });
+  send.addEventListener('click', async () => {
+    const text = area.value.trim();
+    if (!text && !photos.length) return;
+    send.disabled = true; addBtn.disabled = true; area.disabled = true;
+    send.textContent = photos.length ? 'Sending photos…' : 'Sending…';
+    showError('');
+    try {
+      const images = [];
+      for (const p of photos) images.push(await blobToDataUrl(p.blob));
+      await callApi('/api/track/' + encodeURIComponent(token) + '/complaint', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text, images }),
+      });
+      saveComplaint(token, text);
+      photos.forEach(p => URL.revokeObjectURL(p.url));
+      lastTrackSig = '';
+      pollTick(true);   // the card switches to "Your complaint has been sent"
+    } catch (err) {
+      showError(err.message);
+      area.disabled = false;
+      send.textContent = 'Send complaint';
+      refresh();
+    }
+  });
+  const row = el('div', 'complaint-row');
+  row.append(count, send);
+  const photoRow = el('div', 'complaint-row');
+  photoRow.append(addBtn, photoNote);
+  strip.hidden = true;
+  box.append(area, row, photoRow, strip, picker, error);
+  return box;
 }
 
 function updateBadge(d) {
@@ -1040,6 +1210,7 @@ function updateBadge(d) {
   if (d && !d.gone) {
     if (d.status === 'ready') { text = 'Ready!'; cls = 'ready'; }
     else if (d.status === 'printing') { text = 'Printing'; }
+    else if (d.status === 'complaint') { text = 'In review'; }
     else if (d.status === 'waiting') { text = `#${d.ahead + 1}`; }
   }
   badge.hidden = !text;

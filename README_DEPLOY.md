@@ -48,7 +48,16 @@ Open http://localhost:8000 (student) and http://localhost:8000/shop.html (shopke
 
 ## Order life cycle
 Waiting -> Printing (automatic, first come first served) -> **Mark as Ready** -> **Picked Up**.
-Picked Up moves the order to "Recently picked up" for 30 minutes, where **Undo** brings it back. After 30 minutes the order,
-the student's name and the files are deleted from the database (the DELETE method). Only anonymous totals (amount, sheets,
-time) are kept for the Analytics page.
+Picked Up moves the order to "Recently picked up" for 30 minutes, where **Undo** brings it back. The order and its files are
+kept for **24 hours** after pick-up so the student can use the **complaint box**; after that the order, the student's name and the
+files are deleted from the database (the DELETE method). Only anonymous totals (amount, sheets, time) are kept for the Analytics page.
 Students follow their order in **Track order**; the page shows their place in the queue and turns green when it is ready.
+
+## Complaint box
+After pick-up, the student's Track order page shows "Any issue with this order?" (free text up to 2000 characters, plus up to 3 photos of the
+problem; text or a photo is enough; sent to `POST /api/track/{token}/complaint`). The order comes back into the shopkeeper's queue with the status **Complaint** and the
+student's message under it, with a **Photo 1/2/3** button for each photo. The shopkeeper fixes it and presses **Resolve & Ready again**; the order is then Ready, and **Picked Up**
+finishes it again. The student sees Complaint sent -> Being fixed -> Ready to collect again on Track order.
+The message and photos are encrypted like the other data. Photos are shrunk in the browser (max 1600 px, JPEG) before upload and can only be
+opened with the shop PIN (`GET /api/orders/{token}/complaint-images/{n}`). The public tracking page never returns the message or photos.
+Photos are deleted with the order after 24 hours. The database gets the new columns and a `pe_complaint_images` table automatically on the first request.

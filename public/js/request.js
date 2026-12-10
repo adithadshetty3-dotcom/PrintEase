@@ -43,6 +43,15 @@
       if (tab) tab.location.href = URL.createObjectURL(blob);
     } catch (err) { if (tab) tab.close(); alert(err.message); }
   }
+  async function openComplaintPhoto(idx) {
+    const tab = window.open('', '_blank');
+    try {
+      const res = await fetch(`/api/orders/${encodeURIComponent(token)}/complaint-images/${idx}`, { headers: { 'X-Shop-Pin': pin() } });
+      if (!res.ok) throw new Error(res.status === 410 ? 'The photo was deleted.' : 'Could not get the photo.');
+      const blob = await res.blob();
+      if (tab) tab.location.href = URL.createObjectURL(blob);
+    } catch (err) { if (tab) tab.close(); alert(err.message); }
+  }
   function saveBlob(blob, name) {
     const a = document.createElement('a');
     a.href = URL.createObjectURL(blob);
@@ -111,7 +120,7 @@
     return card;
   }
 
-  const STATUS = { waiting: 'Waiting', printing: 'Printing', ready: 'Ready', picked_up: 'Picked up' };
+  const STATUS = { waiting: 'Waiting', printing: 'Printing', ready: 'Ready', picked_up: 'Picked up', complaint: 'Complaint' };
 
   function renderOrder(o) {
     order = o;
@@ -140,15 +149,35 @@
 
     const ready = o.status === 'ready';
     const done = o.status === 'picked_up';
+    const complaint = o.status === 'complaint';
     const readyBtn = $('readyBtn');
-    readyBtn.textContent = ready || done ? '✓ Ready' : 'Mark as Ready';
+    readyBtn.textContent = ready || done ? '✓ Ready' : complaint ? 'Resolve & Ready again' : 'Mark as Ready';
     readyBtn.disabled = ready || done;
     readyBtn.classList.toggle('done', ready || done);
     readyBtn.classList.toggle('primary', !ready && !done);
     $('pickupBtn').disabled = !ready;
     $('pickupBtn').classList.toggle('pickup', ready);
-    $('reqNote').hidden = !done;
-    $('reqNote').textContent = 'This order was picked up. Its files are removed shortly; you can undo from the queue page.';
+    const note = $('reqNote');
+    if (o.complaint) {
+      note.hidden = false;
+      note.textContent = '';
+      note.style.whiteSpace = 'pre-wrap';
+      note.append(`Student's complaint${o.complaint.state === 'resolved' ? ' (resolved)' : ''}: ${o.complaint.text || '(photo only, no message)'}`);
+      if (o.complaint.images > 0) {
+        const row = document.createElement('div');
+        row.className = 'complaint-photo-btns';
+        for (let i = 0; i < o.complaint.images; i++) {
+          const b = document.createElement('button');
+          b.type = 'button'; b.className = 'act-btn'; b.textContent = `📷 Photo ${i + 1}`;
+          b.addEventListener('click', () => openComplaintPhoto(i));
+          row.appendChild(b);
+        }
+        note.appendChild(row);
+      }
+    } else {
+      note.hidden = !done;
+      note.textContent = 'This order was picked up. Its files are kept for a day in case the student reports an issue; you can undo from the queue page.';
+    }
   }
 
   let loadedOnce = false;

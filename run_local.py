@@ -41,8 +41,25 @@ def make_route(path):
     return lambda: FileResponse(PUBLIC_DIR / path, headers={"Cache-Control": "no-store"})
 
 
-app.add_api_route("/", make_route("index.html"), methods=["GET"], include_in_schema=False)
-for _name in PUBLIC:
+from fastapi import Request  # noqa: E402
+from fastapi.responses import RedirectResponse  # noqa: E402
+
+# Pretty addresses (no ".html" in the address bar). The same table lives in vercel.json for the live site.
+PAGES = {"/": "index.html", "/home": "index.html", "/upload": "index.html", "/configuration": "index.html",
+         "/payment": "index.html", "/track": "index.html", "/shop": "shop.html", "/analytics": "shop.html", "/request": "request.html"}
+for _url, _file in PAGES.items():
+    app.add_api_route(_url, make_route(_file), methods=["GET"], include_in_schema=False)
+
+
+def make_redirect(target):
+    def go(request: Request):
+        return RedirectResponse(target + ("?" + request.url.query if request.url.query else ""))
+    return go
+
+
+for _file, _url in (("index.html", "/home"), ("shop.html", "/shop"), ("request.html", "/request")):
+    app.add_api_route("/" + _file, make_redirect(_url), methods=["GET"], include_in_schema=False)
+for _name in (n for n in PUBLIC if not n.endswith(".html")):
     app.add_api_route("/" + _name, make_route(_name), methods=["GET"], include_in_schema=False)
 
 if __name__ == "__main__":

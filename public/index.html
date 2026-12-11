@@ -4,7 +4,7 @@
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
 <title>PrintEase — Intelligent Zero-Wait Print Network</title>
-<link rel="stylesheet" href="css/style.css?v=20261210c">
+<link rel="stylesheet" href="css/style.css?v=20261211b">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Playfair+Display:wght@800;900&display=swap" rel="stylesheet">
@@ -90,12 +90,12 @@
           <div class="card card-student">
             <div class="card-icon violet" aria-hidden="true"><span class="ico-emoji">🎓</span><svg class="ico-line" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M22 9 12 4 2 9l10 5 10-5z"/><path d="M6 11v5c0 1.5 3 3 6 3s6-1.5 6-3v-5"/><path d="M22 9v6"/></svg></div>
             <div class="card-title-row"><h3>Student Login Portal</h3></div>
-            <a class="cta violet-cta nav-link" href="#upload" data-target="upload">Access Student Portal →</a>
+            <a class="cta violet-cta nav-link" href="/upload" data-target="upload">Access Student Portal →</a>
           </div>
           <div class="card card-shop">
             <div class="card-icon blue" aria-hidden="true"><span class="ico-emoji">🏬</span><svg class="ico-line" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9h16l-1-5H5L4 9z"/><path d="M5 9v11h14V9"/><path d="M10 20v-6h4v6"/></svg></div>
             <div class="card-title-row"><h3>Shopkeeper Login</h3></div>
-            <a class="cta blue-cta" href="#" id="shopkeeperLink">Access Merchant Terminal →</a>
+            <a class="cta blue-cta" href="/shop" id="shopkeeperLink">Access Merchant Terminal →</a>
           </div>
         </div>
         </div>
@@ -112,10 +112,10 @@
         <span class="lbl">PrintEase</span>
       </button>
       <nav class="stu-nav" aria-label="Student sections">
-        <a class="stu-nav-item nav-link" id="navPlace" href="#upload" data-target="upload">
+        <a class="stu-nav-item nav-link" id="navPlace" href="/upload" data-target="upload">
           <span class="nav-ico" aria-hidden="true">🖨️</span><span class="lbl">Place order</span>
         </a>
-        <a class="stu-nav-item nav-link" id="navTrack" href="#track" data-target="track">
+        <a class="stu-nav-item nav-link" id="navTrack" href="/track" data-target="track">
           <span class="nav-ico" aria-hidden="true">📍</span><span class="lbl">Track order</span>
           <span class="nav-badge" id="trackBadge" hidden></span>
         </a>
@@ -127,9 +127,9 @@
   <div class="view" id="view-upload" hidden>
     <div class="upload-page">
       <header class="topbar">
-        <a class="brand nav-link" href="#welcome" data-target="welcome" aria-label="PrintEase home" title="PrintEase home"><span class="dot" aria-hidden="true"></span>PRINT<span class="ease">EASE</span></a>
+        <a class="brand nav-link" href="/home" data-target="welcome" aria-label="PrintEase home" title="PrintEase home"><span class="dot" aria-hidden="true"></span>PRINT<span class="ease">EASE</span></a>
         <div class="topbar-actions">
-          <a class="back-link nav-link" href="#welcome" data-target="welcome">← Back to Welcome</a>
+          <a class="back-link nav-link" href="/home" data-target="welcome">← Back to Welcome</a>
           <button type="button" class="theme-toggle" role="switch" aria-checked="false" aria-label="Light mode" title="Light / dark mode">
             <svg class="t-sun" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>
             <svg class="t-moon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg>
@@ -185,9 +185,9 @@
   <div class="view" id="view-config" hidden>
     <div class="config-page">
       <header class="topbar">
-        <a class="brand nav-link" href="#welcome" data-target="welcome" aria-label="PrintEase home" title="PrintEase home"><span class="dot" aria-hidden="true"></span>PRINT<span class="ease">EASE</span></a>
+        <a class="brand nav-link" href="/home" data-target="welcome" aria-label="PrintEase home" title="PrintEase home"><span class="dot" aria-hidden="true"></span>PRINT<span class="ease">EASE</span></a>
         <div class="topbar-badges">
-          <a class="back-link nav-link" href="#upload" data-target="upload">← Back to Upload</a>
+          <a class="back-link nav-link" href="/upload" data-target="upload">← Back to Upload</a>
           <span class="pill-badge">📄 <span id="activeDocBadge">No document</span></span>
           <span class="pill-badge" style="background: linear-gradient(135deg, var(--violet), var(--violet-2)); color:#fff; border-color: transparent;">🗂 <span id="sheetsQueuedBadge">0</span> Sheets Queued</span>
           <button type="button" class="theme-toggle" role="switch" aria-checked="false" aria-label="Light mode" title="Light / dark mode">
@@ -205,7 +205,7 @@
         <div class="panel-head">
           <span class="label">ACTIVE DOCUMENT SOURCE</span>
           <span class="hint" id="totalPagesHint">—</span>
-          <a class="upload-new nav-link" href="#upload" data-target="upload">⬆ Upload New PDF</a>
+          <a class="upload-new nav-link" href="/upload" data-target="upload">⬆ Upload New PDF</a>
         </div>
         <div class="doc-tabs" id="docTabs">
           <div class="empty-note" id="docTabsEmpty">No files uploaded yet — go back to Upload.</div>
@@ -312,9 +312,9 @@
   <div class="view" id="view-pay" hidden>
     <div class="pay-page">
       <header class="topbar">
-        <a class="brand nav-link" href="#welcome" data-target="welcome" aria-label="PrintEase home" title="PrintEase home"><span class="dot" aria-hidden="true"></span>PRINT<span class="ease">EASE</span></a>
+        <a class="brand nav-link" href="/home" data-target="welcome" aria-label="PrintEase home" title="PrintEase home"><span class="dot" aria-hidden="true"></span>PRINT<span class="ease">EASE</span></a>
         <div class="topbar-actions">
-          <a class="back-link nav-link" id="payBack" href="#config" data-target="config">← Back to Print Settings</a>
+          <a class="back-link nav-link" id="payBack" href="/configuration" data-target="config">← Back to Print Settings</a>
           <button type="button" class="theme-toggle" role="switch" aria-checked="false" aria-label="Light mode" title="Light / dark mode">
             <svg class="t-sun" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>
             <svg class="t-moon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg>
@@ -365,7 +365,7 @@
       <!-- ================= TRACK ORDER ================= -->
       <div class="view" id="view-track" hidden>
         <div class="track-page">
-          <header class="topbar"><a class="brand nav-link" href="#welcome" data-target="welcome" aria-label="PrintEase home" title="PrintEase home"><span class="dot" aria-hidden="true"></span>PRINT<span class="ease">EASE</span></a><div class="topbar-actions"><a class="back-link nav-link" href="#upload" data-target="upload">← Place a new order</a><button type="button" class="theme-toggle" role="switch" aria-checked="false" aria-label="Light mode" title="Light / dark mode">
+          <header class="topbar"><a class="brand nav-link" href="/home" data-target="welcome" aria-label="PrintEase home" title="PrintEase home"><span class="dot" aria-hidden="true"></span>PRINT<span class="ease">EASE</span></a><div class="topbar-actions"><a class="back-link nav-link" href="/upload" data-target="upload">← Place a new order</a><button type="button" class="theme-toggle" role="switch" aria-checked="false" aria-label="Light mode" title="Light / dark mode">
             <svg class="t-sun" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>
             <svg class="t-moon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg>
             <span class="t-knob" aria-hidden="true"></span>
@@ -419,6 +419,6 @@
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/mammoth/1.8.0/mammoth.browser.min.js"></script>
-<script src="js/script.js?v=20261210c"></script>
+<script src="js/script.js?v=20261211b"></script>
 </body>
 </html>

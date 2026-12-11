@@ -6,6 +6,15 @@ let filesTimer = null, configTimer = null;
 /* ---------- view router (keeps all state in memory, no page reloads) ---------- */
 
 const views = ['welcome', 'upload', 'config', 'pay', 'track'];
+// the address bar shows these names instead of "index.html#config"
+const VIEW_PATH = { welcome: '/home', upload: '/upload', config: '/configuration', pay: '/payment', track: '/track' };
+function viewFromAddress() {
+  const path = location.pathname.replace(/\/+$/, '').toLowerCase();
+  const byPath = views.find(v => VIEW_PATH[v] === path);
+  if (byPath) return byPath;
+  const old = location.hash.slice(1);   // old links such as /#config still work
+  return views.includes(old) ? old : 'welcome';
+}
 let currentView = 'welcome';
 
 function showView(name) {
@@ -22,7 +31,7 @@ function showView(name) {
   document.getElementById('navPlace').classList.toggle('active', name !== 'track');
   document.getElementById('navTrack').classList.toggle('active', name === 'track');
 
-  history.replaceState(null, '', '#' + name);
+  history.replaceState(null, '', VIEW_PATH[name]);
   window.scrollTo(0, 0);
   onViewShown(name);
   if (cameFromWelcome) warnIfShopPaused();
@@ -53,7 +62,7 @@ document.addEventListener('click', e => {
 // SHOPKEEPER LOGIN - OPEN SHOPKEEPER DASHBOARD
 document.getElementById('shopkeeperLink').addEventListener('click', e => {
   e.preventDefault();
-  window.location.href = 'shop.html';
+  window.location.href = '/shop';
 });
 
 
@@ -810,7 +819,7 @@ document.getElementById('payForm').addEventListener('submit', async e => {
 nameInput.addEventListener('input', updatePayButton);
 document.getElementById('goTrackBtn').addEventListener('click', () => showView('track'));
 document.getElementById('anotherBtn').addEventListener('click', () => {
-  history.replaceState(null, '', '#upload');
+  history.replaceState(null, '', VIEW_PATH.upload);
   location.reload();   // starts a fresh order; name and token stay saved
 });
 
@@ -1262,7 +1271,7 @@ function onViewShown(name) {
 }
 
 /* ---------- start ---------- */
-const firstView = (location.hash || '#welcome').slice(1);
+const firstView = viewFromAddress();
 // until the saved draft is loaded, a refresh on the settings/pay pages shows the upload page
 showView(firstView === 'pay' || firstView === 'config' ? 'upload' : firstView);
 restoreDraft(firstView);

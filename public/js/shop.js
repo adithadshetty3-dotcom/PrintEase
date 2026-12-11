@@ -323,7 +323,7 @@
         if (openTokens.has(token)) openTokens.delete(token); else openTokens.add(token);
         renderQueue();
         break;
-      case 'open': location.href = 'request.html?token=' + encodeURIComponent(token); break;
+      case 'open': location.href = '/request?token=' + encodeURIComponent(token); break;
       case 'download': downloadOrder(token, button); break;
       case 'cphoto': openComplaintPhoto(token, button.dataset.idx); break;
       case 'ready': changeStatus(token, 'ready', button); break;
@@ -366,7 +366,7 @@
     $('analyticsView').hidden = name !== 'analytics';
     $('viewTitle').textContent = name === 'queue' ? 'Live queue' : 'Analytics';
     document.querySelectorAll('.shop-nav-item').forEach(b => b.classList.toggle('active', b.dataset.view === name));
-    history.replaceState(null, '', '#' + name);
+    history.replaceState(null, '', name === 'analytics' ? '/analytics' : '/shop');
     if (name === 'queue') refresh(); else loadStats(statsLoaded ? null : $('analyticsView'));
   }
   document.querySelectorAll('.shop-nav-item').forEach(b => b.addEventListener('click', () => showView(b.dataset.view)));
@@ -420,5 +420,5 @@
   setInterval(() => { if (!document.hidden && view === 'queue') refresh(); }, 4000);
   setInterval(() => { if (!document.hidden && view === 'analytics') loadStats(); }, 20000);
   document.addEventListener('visibilitychange', () => { if (!document.hidden) (view === 'queue' ? refresh() : loadStats()); });
-  showView(location.hash === '#analytics' ? 'analytics' : 'queue');
+  showView(location.pathname.replace(/\/+$/, '') === '/analytics' || location.hash === '#analytics' ? 'analytics' : 'queue');
 })();

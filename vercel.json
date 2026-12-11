@@ -4,6 +4,38 @@
     {
       "source": "/api/(.*)",
       "destination": "/api/printease"
+    },
+    {
+      "source": "/home",
+      "destination": "/index.html"
+    },
+    {
+      "source": "/upload",
+      "destination": "/index.html"
+    },
+    {
+      "source": "/configuration",
+      "destination": "/index.html"
+    },
+    {
+      "source": "/payment",
+      "destination": "/index.html"
+    },
+    {
+      "source": "/track",
+      "destination": "/index.html"
+    },
+    {
+      "source": "/shop",
+      "destination": "/shop.html"
+    },
+    {
+      "source": "/request",
+      "destination": "/request.html"
+    },
+    {
+      "source": "/analytics",
+      "destination": "/shop.html"
     }
   ],
   "functions": {
@@ -13,5 +45,22 @@
   },
   "regions": [
     "fra1"
+  ],
+  "redirects": [
+    {
+      "source": "/index.html",
+      "destination": "/home",
+      "permanent": true
+    },
+    {
+      "source": "/shop.html",
+      "destination": "/shop",
+      "permanent": true
+    },
+    {
+      "source": "/request.html",
+      "destination": "/request",
+      "permanent": true
+    }
   ]
 }
